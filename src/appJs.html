@@ -67,6 +67,17 @@ function cutoutUri_(uri, opts) {
         var data = ctx.getImageData(0, 0, cv.width, cv.height);
         cutoutWhiteBackground(data, opts);
         ctx.putImageData(data, 0, 0);
+        // 透明余白を落として絵そのものを画像の外枠に合わせる。
+        // これをしないと object-fit: contain が余白込みの枠を基準に縮小し、
+        // AIが大きなキャンバスに小さく描いたときPOP上でも小さく出てしまう
+        var b = opaqueBounds(data);
+        if (b && (b.width !== cv.width || b.height !== cv.height)) {
+          var out = document.createElement('canvas');
+          out.width = b.width; out.height = b.height;
+          out.getContext('2d').drawImage(cv, b.x, b.y, b.width, b.height, 0, 0, b.width, b.height);
+          resolve(out.toDataURL('image/png'));
+          return;
+        }
         resolve(cv.toDataURL('image/png'));
       } catch (e) { resolve(uri); }
     };
@@ -647,6 +658,9 @@ function collectConfirm_() {
     if (!get('商品名')) { showError('商品名は必須です。'); return null; }
     return {
       商品名: get('商品名'), 吹き出し: lines('吹き出し'),
+      // 強調語は画面に出さない派生データなので、収集で捨てずに引き継ぐ。
+      // 吹き出しを編集して語が消えた場合は描画側でマッチせず色が付かないだけで害はない
+      強調語: (state.fields && state.fields.強調語) || [],
       生産者: get('生産者'), 生産者のひとこと: get('生産者のひとこと'), 価格: get('価格'),
     };
   }

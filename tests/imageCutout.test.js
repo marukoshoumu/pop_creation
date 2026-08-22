@@ -96,3 +96,46 @@ test('cutoutWhiteBackground: outline=false でも人物内部の白は消えな�
   cutoutWhiteBackground(img, { outline: false });
   assert.strictEqual(img.data[(1 * 3 + 1) * 4 + 3], 255, '内部の白が透明化された');
 });
+
+/* ===== 透明余白のトリム（キャラが小さく出る問題の対策） ===== */
+const { opaqueBounds } = require('../shared/imageCutout.js');
+
+/** w×h の RGBA を作る。fill(x,y) が true の画素だけ不透明にする */
+function imgWH(w, h, fill) {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      const on = fill(x, y);
+      data[o] = on ? 120 : 255; data[o + 1] = on ? 80 : 255; data[o + 2] = on ? 40 : 255;
+      data[o + 3] = on ? 255 : 0;
+    }
+  }
+  return { data, width: w, height: h };
+}
+
+test('opaqueBounds: 不透明画素を囲む最小の矩形を返す', () => {
+  // 10x10 の中央 (3,4)-(5,6) だけ不透明
+  const img = imgWH(10, 10, (x, y) => x >= 3 && x <= 5 && y >= 4 && y <= 6);
+  assert.deepStrictEqual(opaqueBounds(img), { x: 3, y: 4, width: 3, height: 3 });
+});
+
+test('opaqueBounds: 全面不透明なら画像全体を返す', () => {
+  assert.deepStrictEqual(opaqueBounds(imgWH(4, 5, () => true)), { x: 0, y: 0, width: 4, height: 5 });
+});
+
+test('opaqueBounds: 完全に透明なら null（トリムしない）', () => {
+  assert.strictEqual(opaqueBounds(imgWH(4, 4, () => false)), null);
+});
+
+test('opaqueBounds: ごく薄い画素は無視する（にじみでトリムが効かなくなるのを防ぐ）', () => {
+  const img = imgWH(10, 10, (x, y) => x === 5 && y === 5);
+  // 角に alpha=3 の点を置く。これを拾うと余白が残ったままになる
+  img.data[0 * 4 + 3] = 3;
+  assert.deepStrictEqual(opaqueBounds(img), { x: 5, y: 5, width: 1, height: 1 });
+});
+
+test('opaqueBounds: 端まで届く絵でも落ちない', () => {
+  const img = imgWH(6, 6, (x, y) => x === 0 || y === 5);
+  assert.deepStrictEqual(opaqueBounds(img), { x: 0, y: 0, width: 6, height: 6 });
+});

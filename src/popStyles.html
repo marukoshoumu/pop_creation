@@ -267,8 +267,10 @@
 
   /* 見出し: 袋文字は同じ文字を3枚重ねる（-webkit-text-stroke は1本しか引けない） */
   .chara-head { text-align: center; flex: 0 0 auto; }
-  .chara-head .sub { font-size: calc(4.6cqw * var(--fs,1)); color: var(--ink);
-    letter-spacing: .04em; margin-bottom: .6cqw; text-wrap: balance; }
+  /* 副見出し（キャッチ）も遠目に効くよう太く。色はアクセントに寄せる */
+  .chara-head .sub { font-size: calc(5.6cqw * var(--fs,1)); font-weight: 700;
+    color: var(--ac, var(--red)); letter-spacing: .03em; margin-bottom: .4cqw;
+    text-wrap: balance; }
   /* 袋文字は太いフォントでないと「フチ」に見えない。参考写真の見出しは太い丸ゴシック */
   .chara-head .main { display: grid; justify-content: center;
     font-family: "Dela Gothic One", sans-serif;
@@ -285,13 +287,19 @@
   /* 本体: 吹き出し左 / キャラ / 吹き出し右。件数可変は space-around が吸収する */
   /* overflow:hidden は紙面外へ溢れさせないための保証。ただし雲形の輪郭は箱から
      約1.3cqw 外へ膨らむので、その分の余白を内側に取らないと左右端で切れる */
-  .chara-body { display: grid; grid-template-columns: 28cqw 1fr 28cqw; gap: 1.5cqw;
-    padding: 0 1.6cqw; flex: 1; min-height: 0; overflow: hidden; }
-  .chara-side { display: flex; flex-direction: column; justify-content: space-around;
-    gap: 1.5cqw; min-height: 0; }
+  .chara-body { display: grid; grid-template-columns: 31cqw 1fr 31cqw; gap: 1cqw;
+    padding: 0 1.4cqw; flex: 1; min-height: 0; overflow: hidden; }
+  /* 件数が少ないときに space-around で散らすと上下が大きく空いて寂しくなる。
+     中央寄せ＋吹き出し自体を伸ばして埋める（POPは密度そのものが効く） */
+  .chara-side { display: flex; flex-direction: column; justify-content: center;
+    gap: 2cqw; min-height: 0; }
+  /* 上限は件数から決める（--bmax）。固定値だと4段で列が溢れ、flex が縮めきれずに
+     文字が輪郭からはみ出す。伸ばしすぎると雲形が縦に潰れるので 24cqw で頭打ち */
+  .chara-side .b { flex: 1 1 auto; max-height: var(--bmax, 21cqw); }
   .chara-mid { display: flex; align-items: center; justify-content: center; min-height: 0; }
   /* キャラの縮小には下限を置く。ここで止まった先は吹き出し側がクリップされる（設計書 §4.1） */
-  .chara-fig { width: 100%; height: 100%; min-height: 52cqw; object-fit: contain; }
+  /* トリム後は絵が画像の外枠いっぱいなので、この下限がそのままキャラの大きさになる */
+  .chara-fig { width: 100%; height: 100%; min-height: 62cqw; object-fit: contain; }
   /* キャラ無し: 1fr 2列にすると吹き出しが幅46cqwの扁平になり中央に空白帯ができる。
      幅を抑えて縦中央に寄せ、見出しを大きくしたレイアウトとして成立させる */
   /* 吹き出しが1件も無いとき、左右カラムが空のまま幅を占めてキャラが不自然に小さくなる。
@@ -307,18 +315,36 @@
   .pop.chara.nofig .chara-head .main { font-size: calc(19cqw * var(--fs,1)); }
 
   /* 吹き出し: CSS の実線がベース。輪郭 SVG が乗ったらそちらを見せる */
+  /* POPの定石: 遠くから2秒で読ませる。吹き出しは大きめに取り、下限も設ける */
   .chara .b, .chara-quote { position: relative; display: flex; align-items: center;
     justify-content: center; text-align: center;
-    border: .35cqw solid var(--ink); border-radius: 3cqw; background: #fff;
-    font-size: calc(3.6cqw * var(--fs,1)); line-height: 1.32; word-break: auto-phrase;
-    padding: 1.7cqw 2.4cqw; }
-  .chara .b.long { font-size: calc(3.0cqw * var(--fs,1)); }
+    border: .35cqw solid var(--bc, var(--ink)); border-radius: 3cqw; background: #fff;
+    font-size: calc(4cqw * var(--fs,1)); font-weight: 700; line-height: 1.28;
+    word-break: auto-phrase; padding: 1.6cqw 2.2cqw; min-height: 11cqw; }
+  .chara .b.long { font-size: calc(3.3cqw * var(--fs,1)); }
+
+  /* 吹き出しごとに色を変える（参考の手書きPOPと同じ）。文字は黒のままにして
+     読みやすさを保ち、線と強調語だけに色を使う＝実質「2色＋無彩色」に収まる */
+  .chara .b.h0 { --bc: #d33a2c; }
+  .chara .b.h1 { --bc: #2f7d4f; }
+  .chara .b.h2 { --bc: #e8730c; }
+  .chara .b.h3 { --bc: #c9457c; }
+  /* 色あいを指定したときは1色に統一する（催事など、テーマ色をそろえたい場合） */
+  .pop.chara.has-ac .b { --bc: var(--ac); }
+
+  /* 強調語: 手書きPOPのマーカー。色文字＋下敷きの2段構えで確実に目立たせる */
+  /* padding を入れると em の境界が改行位置になり「甘くて / お / いしい」のように
+     文節の途中で折れる。下敷きは padding 無しで引く */
+  .chara .b em, .chara-quote em { font-style: normal; color: var(--bc, var(--red));
+    background: linear-gradient(transparent 58%, color-mix(in srgb, var(--bc, var(--red)) 26%, transparent) 58%); }
   /* 手書き揺らぎ: 交互に微傾斜。整列しすぎると生成物っぽく見える（2026-07-09 の方針と同じ） */
   .chara-side .b:nth-child(odd) { transform: rotate(-1.1deg); }
   .chara-side .b:nth-child(even) { transform: rotate(1.3deg); }
   .chara-side.r .b:nth-child(odd) { transform: rotate(1.2deg); }
   .chara-side.r .b:nth-child(even) { transform: rotate(-1deg); }
-  .chara .b > span, .chara-quote > span { position: relative; z-index: 1; }
+  /* :not(.dc) が要る。これが無いと本文用のこの規則（詳細度 0,2,1）が
+     飾りの .chara .dc（0,2,0）に勝ち、飾りが position:absolute にならず本文の隣に流れ込む */
+  .chara .b > span:not(.dc), .chara-quote > span:not(.dc) { position: relative; z-index: 1; }
   /* 輪郭 SVG があるときは矩形の枠を消す */
   .chara .b:has(.bsvg), .chara-quote:has(.bsvg) { border: 0; background: transparent; }
   /* ギザギザは輪郭が内側に食い込むぶん余白を広げる。外へ張り出させると隣と重なる */
@@ -330,27 +356,61 @@
      絶対値固定にすると、サムネイル（箱 約70px）と印刷（箱 約220px）で線の太さの比率が
      変わってしまう。伸ばすままにすれば箱サイズに追従し、cqw と同じく比率が一貫する。
      副作用として横線が縦線よりやや太くなるが、手描き風の輪郭では狙いに沿う。 */
-  .bsvg path { fill: #fff; stroke: var(--ink); stroke-width: 1; }
-  .pop.chara.c2 .bsvg path { stroke-width: 1.3; }
+  .bsvg path { fill: #fff; stroke: var(--bc, var(--ink)); stroke-width: 1.2; }
+  .pop.chara.c2 .bsvg path { stroke-width: 1.5; }
+
+  /* 飾り: 「目立つ」より「賑やか」。空きを埋めて手作り感を出す */
+  /* 飾りは吹き出しの外側（紙の余白側）に出す。下や中に置くと隣の吹き出しの文字に重なる */
+  .chara .dc { position: absolute; z-index: 2; pointer-events: none; line-height: 1;
+    opacity: .9; top: 50%; }
+  .chara .dc.d0 { color: #e8b53c; }
+  .chara .dc.d1 { color: #c9457c; }
+  .chara .dc.d2 { color: #5a9c4f; }
+  .chara .dc.d3 { color: #e8730c; }
+  .pop.chara.has-ac .dc { color: var(--ac); }
 
   /* 下段: 生産者のひとこと＋価格 */
-  .chara-foot { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
-    gap: 2cqw; margin-top: 1.5cqw; }
+  /* 1行に収まらないときは折り返す。詰め込むと、ひとことが横に潰れて縦に伸び、
+     下段だけで紙面の45%を食って本体が圧迫される（実測で確認） */
+  .chara-foot { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; gap: 1.2cqw 2cqw; margin-top: 1.5cqw; }
   /* 横いっぱいに伸ばすと viewBox(100:60) が3.5倍に引き伸ばされ、雲形のスカラップが
      直線に潰れる。幅を抑えて折り返させ、輪郭の形を保つ */
-  .chara-quote { flex: 0 1 58cqw; text-align: left; justify-content: flex-start;
+  .chara-quote { flex: 0 1 40cqw; min-width: 30cqw; text-align: left; justify-content: flex-start;
     transform: rotate(-.6deg); font-size: calc(3.3cqw * var(--fs,1));
     /* 雲形は上下左右すべて内側に食い込む。2行になるひとことは他の吹き出しより
        余白を多めに取らないと、末尾の署名行が輪郭に乗る */
     padding: 3cqw 5cqw; }
-  .pop.chara.nofig .chara-quote { flex-basis: 62cqw; }
+  .pop.chara.nofig .chara-quote { flex-basis: 44cqw; }
   /* 署名は中央寄せ。左端に置くと雲形の細い部分に当たる */
   .chara-quote i { display: block; text-align: center; font-style: normal; font-size: .82em;
     color: #6d6355; margin-top: .4cqw; }
-  .pop.chara .price { flex: 0 0 auto; }
+  /* 長いひとことで下段が紙面の1/4を超えないよう行数で止める（本体を圧迫しないため） */
+  .chara-quote > span:not(.dc) { display: -webkit-box; -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4; overflow: hidden; }
+  /* 価格は POP の主役になりうるので大きく。ただし下段を占有しすぎない範囲に留める */
+  /* 下段は「ひとこと｜切り口｜価格」を1行に収める。実測（利用可能 89.1cqw）:
+     ひとこと30(最小) + 切り口13.5 + 価格35.7 + 列間 2cqw×2 = 83.2cqw。
+     価格を 6cqw にすると 39cqw まで太り、合計 92.3cqw で折り返して価格が左下に孤立する */
+  .pop.chara .price { flex: 0 0 auto; font-size: calc(5.5cqw * var(--fs,1)); }
+  /* 自由テキストの価格（複数価格など）は長くなるので棚札と同じく小さく折り返す */
+  .pop.chara .price.free { font-size: calc(3.8cqw * var(--fs,1)); line-height: 1.25;
+    white-space: normal; max-width: 34cqw; text-align: right; }
+  .pop.chara .price.free.long { font-size: calc(3.2cqw * var(--fs,1)); }
+  /* ひとことが無いときは価格に回せる幅ができるので大きくする（POPは価格も主役） */
+  .chara-foot:not(:has(.chara-quote)) .price { font-size: calc(10cqw * var(--fs,1)); }
+  /* 切り口の印。参考の手書きPOPにある「旬菜」の枠に相当し、下段が空のときの締めにもなる */
+  .chara .cbadge { flex: 0 0 auto; display: inline-block; font-weight: 700;
+    font-size: calc(4.6cqw * var(--fs,1)); line-height: 1.15; letter-spacing: .12em;
+    color: var(--ink); border: .5cqw solid var(--ink); border-radius: .8cqw;
+    padding: 1cqw 1.8cqw; transform: rotate(-2deg); background: #fff; }
+  .pop.chara.has-ac .cbadge { color: var(--ac); border-color: var(--ac); }
 
   /* c3: 木の幹風の縦枠（参考写真#3 相当） */
-  .pop.chara.c3 { padding-left: 9cqw; padding-right: 9cqw; }
+  /* 木の幹枠のぶん左右が狭くなる。吹き出し側も詰めないと中央（キャラ）が
+     15cqw まで痩せて、キャラクター型なのにキャラが見えなくなる */
+  .pop.chara.c3 { padding-left: 7.5cqw; padding-right: 7.5cqw; }
+  .pop.chara.c3 .chara-body { grid-template-columns: 27cqw 1fr 27cqw; }
   .pop.chara.c3::before, .pop.chara.c3::after { content: ''; position: absolute; top: 0; bottom: 0;
     width: 6.5cqw; z-index: 0; pointer-events: none;
     background: repeating-linear-gradient(172deg, #8b5a2b 0 1.1cqw, #6f4520 1.1cqw 2.3cqw); opacity: .9; }

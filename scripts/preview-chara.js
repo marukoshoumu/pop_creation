@@ -44,7 +44,8 @@ const B = ['太陽の恵みをたっぷり!', 'シャキッと食感!', '一口�
 const base = {
   type: 'character', variant: 'c1', catch: 'みんなだいすき!', catchAngle: '食感',
   roughSeed: 48213, fontTheme: 'pop', characterFileId: 'X',
-  fields: { 商品名: 'とうもろこし', 吹き出し: B.slice(0, 4), 生産者: '佐藤さん',
+  fields: { 商品名: 'とうもろこし', 吹き出し: B.slice(0, 4),
+    強調語: ['たっぷり', '食感', 'やみつき', '新鮮', '甘さ'], 生産者: '佐藤さん',
     生産者のひとこと: '今年は日照りが強くて、そのぶん甘くなったよ', 価格: '380', キャライラスト: CORN },
 };
 const mk = (label, over, fo) => ({ label,

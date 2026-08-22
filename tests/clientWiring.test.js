@@ -211,3 +211,29 @@ test('クライアント: requestCatches が roughSeed を毎回引き直す（P
     assert.ok(Number.isInteger(v) && v >= 1, 'seed が正の整数でない: ' + v);
   });
 });
+
+test('クライアント: collectConfirm_ が強調語を落とさない（画面に出ない派生データ）', () => {
+  const ctx = loadClientScope();
+  ctx.state.popType = 'character';
+  ctx.state.fields = { 商品名: '梨', 吹き出し: [], 強調語: ['たっぷり', '新鮮'] };
+  // 確認画面の入力値を返すスタブ
+  const vals = { 商品名: '幸水梨', 吹き出し: 'みずみずしさたっぷり!\n採れたて新鮮!',
+    生産者: '佐藤さん', 生産者のひとこと: '甘いよ', 価格: '480' };
+  ctx.document.querySelector = (sel) => {
+    const m = sel.match(/data-field="(.+?)"/);
+    return m ? { value: vals[m[1]] || '' } : null;
+  };
+  const out = ctx.collectConfirm_();
+  assert.deepStrictEqual([...out.強調語], ['たっぷり', '新鮮'], '強調語が落ちている');
+  assert.strictEqual(out.商品名, '幸水梨');
+  assert.deepStrictEqual([...out.吹き出し], ['みずみずしさたっぷり!', '採れたて新鮮!']);
+});
+
+test('クライアント: 強調語が無い抽出結果でも collectConfirm_ は落ちない', () => {
+  const ctx = loadClientScope();
+  ctx.state.popType = 'character';
+  ctx.state.fields = { 商品名: '梨', 吹き出し: [] };
+  ctx.document.querySelector = (sel) =>
+    /data-field="商品名"/.test(sel) ? { value: '梨' } : { value: '' };
+  assert.deepStrictEqual([...ctx.collectConfirm_().強調語], []);
+});

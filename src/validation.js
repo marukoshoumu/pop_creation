@@ -88,15 +88,23 @@ function validateExplainFields(obj) {
 var BUBBLE_MAX = 8;
 /* これ以上は縮小しても収まらないので採用しない。文字数で切ると助詞の途中で切れるため切らない */
 var BUBBLE_MAX_LEN = 18;
+/* 強調語の上限。多すぎると全部が目立って何も目立たなくなる（POPの配色は3色以下が定石） */
+var EMPHASIS_MAX = 5;
 
 function validateCharacterFields(obj) {
   const o = (obj && typeof obj === 'object') ? obj : {};
   const 吹き出し = asStringArray_(o['吹き出し'])
     .filter(function (s) { return s.length <= BUBBLE_MAX_LEN; })
     .slice(0, BUBBLE_MAX);
+  // 強調語は吹き出しに実際に現れる語だけを残す（無い語をマーカー指定しても意味がないため）
+  const 強調語 = asStringArray_(o['強調語'])
+    .filter(function (w) { return w.length >= 2 && w.length <= 8; })
+    .filter(function (w) { return 吹き出し.some(function (b) { return b.indexOf(w) >= 0; }); })
+    .slice(0, EMPHASIS_MAX);
   const fields = {
     商品名: asString_(o['商品名']),
     吹き出し: 吹き出し,
+    強調語: 強調語,
     生産者: asString_(o['生産者']),
     生産者のひとこと: asString_(o['生産者のひとこと']),
     価格: asPriceString_(o['価格']),

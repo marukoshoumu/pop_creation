@@ -133,7 +133,8 @@ test('buildCharacterExtractPrompt: 原文そのまま・字数・件数の指示
   const s = p.buildCharacterExtractPrompt('');
   assert.ok(/言い換え/.test(s), '言い換え禁止の指示がない');
   assert.ok(s.includes('8〜14'), '字数の指示がない');
-  assert.ok(s.includes('4〜8'), '件数の指示がない');
+  assert.ok(s.includes('6〜8'), '件数の指示がない');
+  assert.ok(/創作で埋めない/.test(s), '足りないときに創作しない歯止めがない');
   assert.ok(/創作で埋めない|創作/.test(s), '不足時に創作しない指示がない');
 });
 
@@ -192,4 +193,21 @@ test('buildCharacterPrompt: 雰囲気は空なら行そのものを出さない'
 
 test('buildCharacterPrompt: 商品名が空でも落ちない', () => {
   assert.ok(p.buildCharacterPrompt(undefined, 'marker', '').includes('擬人化'));
+});
+
+test('EXTRACT_SCHEMA_CHARACTER: 強調語を持つ', () => {
+  const e = p.EXTRACT_SCHEMA_CHARACTER.properties.強調語;
+  assert.strictEqual(e.type, 'ARRAY');
+  assert.strictEqual(e.items.type, 'STRING');
+  assert.ok(/2〜6/.test(e.description), '文字数の指示がない');
+  // 必須にはしない（無くてもPOPは作れる）
+  assert.ok(!p.EXTRACT_SCHEMA_CHARACTER.required.includes('強調語'));
+});
+
+test('buildCharacterExtractPrompt: 強調語とコトPOPの指示が入る', () => {
+  const s = p.buildCharacterExtractPrompt('');
+  assert.ok(s.includes('強調語'), '強調語の指示がない');
+  assert.ok(/言い換えない/.test(s), '強調語を言い換えない指示がない');
+  assert.ok(/体験/.test(s), '体験価値（コトPOP）の指示がない');
+  assert.ok(/語られていないことは書かない/.test(s), '創作を禁じる歯止めがない');
 });

@@ -136,3 +136,29 @@ test('validateCharacterFields: 価格は自由テキストをそのまま保持�
   assert.strictEqual(v.validateCharacterFields({ 価格: 'S 300円 / L 500円' }).fields.価格, 'S 300円 / L 500円');
   assert.strictEqual(v.validateCharacterFields({ 価格: null }).fields.価格, '');
 });
+
+test('validateCharacterFields: 強調語は吹き出しに実在する語だけ残す', () => {
+  const r = v.validateCharacterFields({
+    商品名: '梨', 吹き出し: ['みずみずしさたっぷり!', '採れたて新鮮!'],
+    強調語: ['たっぷり', '新鮮', 'ジューシー', 'あ', ''],
+  });
+  assert.deepStrictEqual(r.fields.強調語, ['たっぷり', '新鮮'],
+    '吹き出しに無い語（ジューシー）・1文字・空を残している');
+});
+
+test('validateCharacterFields: 強調語は上限5件・欠けても空配列', () => {
+  const b = ['あいうえおかきくけこ'];
+  const many = ['あい', 'いう', 'うえ', 'えお', 'おか', 'かき', 'きく'];
+  assert.strictEqual(v.validateCharacterFields({ 吹き出し: b, 強調語: many }).fields.強調語.length, 5);
+  assert.deepStrictEqual(v.validateCharacterFields({ 商品名: '梨', 吹き出し: b }).fields.強調語, []);
+  assert.deepStrictEqual(v.validateCharacterFields({ 強調語: 'たっぷり' }).fields.強調語, []);
+});
+
+test('validateCharacterFields: 除外された吹き出しの語は強調語にも残らない', () => {
+  // 19字以上の吹き出しは除外される。その語だけを含む強調語も落ちる
+  const r = v.validateCharacterFields({
+    商品名: '梨', 吹き出し: ['あまい!', 'ん'.repeat(18) + 'ジューシー'],
+    強調語: ['あまい', 'ジューシー'],
+  });
+  assert.deepStrictEqual(r.fields.強調語, ['あまい']);
+});

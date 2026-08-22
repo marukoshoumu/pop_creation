@@ -398,7 +398,7 @@ test('renderPop(character): 吹き出しを左右カラムへ交互に振り分�
     const list = Array.from({ length: n }, (_, i) => 'あまい' + i);
     const html = chara({}, { 吹き出し: list });
     const lineOf = (marker) => html.split('\n').find((l) => l.includes(marker)) || '';
-    const bubbles = (line) => (line.match(/class="b(?: long)?"/g) || []).length;
+    const bubbles = (line) => (line.match(/class="b h\d(?: long)?"/g) || []).length;
     return [bubbles(lineOf('chara-side l')), bubbles(lineOf('chara-side r'))];
   };
   assert.deepStrictEqual(counts(4), [2, 2]);
@@ -428,13 +428,13 @@ test('renderPop(character): 吹き出しが未定義・非配列でも落ちな�
 
 test('renderPop(character): 吹き出しの空要素は描かない', () => {
   const html = chara({}, { 吹き出し: ['あまい!', '', '   ', '新鮮!'] });
-  assert.strictEqual((html.match(/class="b(?: long)?"/g) || []).length, 2);
+  assert.strictEqual((html.match(/class="b h\d(?: long)?"/g) || []).length, 2);
 });
 
 test('renderPop(character): 13字以上の吹き出しに long クラスを付ける', () => {
   const html = chara({}, { 吹き出し: ['みずみずしい', 'あ'.repeat(13)] });
-  assert.ok(html.includes('class="b long"'), 'long クラスがない');
-  assert.ok(html.includes('class="b"'), '短い方に long が付いている');
+  assert.ok(/class="b h\d long"/.test(html), 'long クラスがない');
+  assert.ok(/class="b h\d"/.test(html), '短い方に long が付いている');
 });
 
 test('renderPop(character): キャラ画像はデータURIのみ許可・無ければ nofig', () => {
@@ -471,9 +471,14 @@ test('renderPop(character): ひとことの既存「」は二重にしない', (
   assert.ok(!html.includes('「「'));
 });
 
-test('renderPop(character): ひとことも価格も無ければ下段ごと出さない', () => {
-  const html = chara({}, { 生産者のひとこと: '', 価格: '' });
+test('renderPop(character): 下段の中身が全部無ければ下段ごと出さない', () => {
+  // ひとこと・価格・切り口のいずれも無いときだけ消える（切り口の印は下段の締めになる）
+  const html = t.renderPop({ ...charaContent, catchAngle: '',
+    fields: { ...charaContent.fields, 生産者のひとこと: '', 価格: '' } });
   assert.ok(!html.includes('chara-foot'), '空の下段が出ている');
+  // 価格だけでも下段は出る
+  assert.ok(t.renderPop({ ...charaContent, catchAngle: '',
+    fields: { ...charaContent.fields, 生産者のひとこと: '' } }).includes('chara-foot'));
 });
 
 test('renderPop(character): HTMLエスケープ', () => {
@@ -535,17 +540,15 @@ test('renderPop: 未知の種別は従来どおり throw する', () => {
 });
 
 test('renderPop(character): 袋文字は字数に応じて縮む（nowrap の横はみ出し防止）', () => {
-  // 短い名前は基準サイズ 14cqw のまま
-  assert.ok(chara({}, { 商品名: '梨' }).includes('font-size:calc(14cqw'));
-  assert.ok(chara({}, { 商品名: '幸水梨' }).includes('font-size:calc(14cqw'));
-  // 8文字なら 86/8 = 10.75 → 切り捨てて 10.7cqw（切り上げると 86cqw を超える）
-  assert.ok(chara({}, { 商品名: 'ホワイトアスパラ' }).includes('font-size:calc(10.7cqw'));
-  // どの字数でも 字数×サイズ が 86cqw を超えない
-  [1, 3, 6, 8, 12, 20].forEach((n) => {
-    const name = 'あ'.repeat(n);
-    const m = chara({}, { 商品名: name }).match(/font-size:calc\(([\d.]+)cqw/);
+  // 4文字以下は上限 34cqw、5文字以上は 22cqw。短い商品名で紙面が余るのを避ける
+  assert.ok(chara({}, { 商品名: 'なし' }).includes('font-size:calc(34cqw'), '短い名前が大きくならない');
+  assert.ok(chara({}, { 商品名: '幸水梨' }).includes('font-size:calc(29.3cqw'), '3文字は 88/3 で頭打ち');
+  assert.ok(chara({}, { 商品名: 'とうもろこし' }).includes('font-size:calc(14.6cqw'), '6文字は 88/6');
+  // どの字数でも 字数×サイズ が 88cqw を超えない
+  [1, 2, 3, 4, 5, 6, 8, 12, 20].forEach((n) => {
+    const m = chara({}, { 商品名: 'あ'.repeat(n) }).match(/font-size:calc\(([\d.]+)cqw/);
     assert.ok(m, n + '文字でサイズが出ていない');
-    assert.ok(Number(m[1]) * n <= 86.1, n + '文字で 86cqw を超える: ' + m[1]);
+    assert.ok(Number(m[1]) * n <= 88.1, n + '文字で 88cqw を超える: ' + m[1]);
   });
 });
 
@@ -555,7 +558,7 @@ test('renderPop(character): キャラ無しは見出しを中央まで広げる'
   assert.ok(Number(noFig) > Number(withFig), 'キャラ無しで見出しが大きくなっていない');
   // キャラ無しでもはみ出さない
   const m = chara({}, { 商品名: 'とうもろこし', キャライラスト: '' }).match(/font-size:calc\(([\d.]+)cqw/)[1];
-  assert.ok(Number(m) * 6 <= 86.1, 'キャラ無し6文字で 86cqw を超える: ' + m);
+  assert.ok(Number(m) * 6 <= 88.1, 'キャラ無し6文字で 88cqw を超える: ' + m);
 });
 
 test('renderPop(character): 吹き出し0件は nobubbles クラスで中央を全幅にする', () => {
@@ -565,4 +568,30 @@ test('renderPop(character): 吹き出し0件は nobubbles クラスで中央を�
   assert.ok(!some.includes('nobubbles'), '1件以上で nobubbles が付いている');
   // 空文字だけの配列も0件扱い
   assert.ok(chara({}, { 吹き出し: ['', '  '] }).includes('nobubbles'));
+});
+
+test('renderPop(character): キャラ無しの見出しはキャラ有りより必ず大きい', () => {
+  // キャラが無い＝見出しが主役。短い名前でも上限が下回らないこと
+  ['梨', 'なし', '幸水梨', 'とうもろこし', 'ホワイトアスパラ'].forEach((name) => {
+    const withFig = Number(chara({}, { 商品名: name }).match(/font-size:calc\(([\d.]+)cqw/)[1]);
+    const noFig = Number(chara({}, { 商品名: name, キャライラスト: '' }).match(/font-size:calc\(([\d.]+)cqw/)[1]);
+    assert.ok(noFig >= withFig, name + ': キャラ無しの方が小さい (' + noFig + ' < ' + withFig + ')');
+    assert.ok(noFig * name.length <= 88.1, name + ': 88cqw を超える');
+  });
+});
+
+test('renderPop(character): 切り口の印を出し、下段が空になるのを防ぐ', () => {
+  const html = chara({}, { 価格: '', 生産者のひとこと: '' });
+  assert.ok(html.includes('chara-foot'), '切り口があるのに下段が消えている');
+  assert.ok(html.includes('cbadge'), '切り口の印が出ていない');
+  assert.ok(html.includes('食感'));
+  // 商品型と同じく adjust.badge で消せる
+  const off = t.renderPop({ ...charaContent, adjust: { badge: false },
+    fields: { ...charaContent.fields, 価格: '', 生産者のひとこと: '' } });
+  assert.ok(!off.includes('cbadge'), 'badge:false で消えていない');
+  assert.ok(!off.includes('chara-foot'), '中身が無いのに下段が出ている');
+  // 切り口が無いときも出さない
+  const none = t.renderPop({ ...charaContent, catchAngle: '',
+    fields: { ...charaContent.fields, 価格: '', 生産者のひとこと: '' } });
+  assert.ok(!none.includes('chara-foot'));
 });

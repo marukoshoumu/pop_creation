@@ -381,16 +381,39 @@ var BUBBLE_SEED_STEP = 977;
  * （2026-07-09 に商品型の .name.long で踏んだのと同じ罠）。
  * 字数から上限を計算して 86cqw に収める（残りは袋文字のフチの逃げ）。
  */
-var CHARA_MAIN_CQW = 14;        // 字数が少ないときの基準サイズ
-var CHARA_MAIN_CQW_NOFIG = 19;  // キャラ無しは中央まで広げる
-var CHARA_MAIN_FIT_CQW = 86;
+/* 上限は字数で変える。「なし」のような短い名前を 14cqw に抑えると
+   紙面の28%しか埋まらず、POPの定石「一番伝えたい情報を大きく」に反する */
+var CHARA_MAIN_SHORT_LEN = 4;   // ここまでを「短い商品名」とする
+var CHARA_MAIN_CQW = 22;             // 5文字以上
+var CHARA_MAIN_CQW_SHORT = 34;       // 4文字以下は思い切って大きく
+/* キャラ無しは見出しが主役になるのでさらに大きく取る */
+var CHARA_MAIN_CQW_NOFIG = 30;
+var CHARA_MAIN_CQW_NOFIG_SHORT = 42;
+var CHARA_MAIN_FIT_CQW = 88;
 
 function charaMainStyle_(name, hasFig) {
   var n = Math.max(1, String(name || '').length);
-  var cap = hasFig ? CHARA_MAIN_CQW : CHARA_MAIN_CQW_NOFIG;
+  var short = n <= CHARA_MAIN_SHORT_LEN;
+  var cap = hasFig
+    ? (short ? CHARA_MAIN_CQW_SHORT : CHARA_MAIN_CQW)
+    : (short ? CHARA_MAIN_CQW_NOFIG_SHORT : CHARA_MAIN_CQW_NOFIG);
   var size = Math.min(cap, CHARA_MAIN_FIT_CQW / n);
   // 切り上げると 字数×サイズ が上限を超えるので必ず切り捨てる
   return ' style="font-size:calc(' + (Math.floor(size * 10) / 10) + 'cqw * var(--fs,1))"';
+}
+
+/* 本文帯のおおよその高さ（cqw）。A4 は 141cqw 高、見出しと下段でこれくらい残る */
+var CHARA_BODY_CQW = 84;
+var CHARA_BODY_GAP_CQW = 2;
+
+/**
+ * 吹き出しの上限高さを片側の件数から決める。固定値だと4段（7〜8件）で列が溢れ、
+ * flex が縮めきれずに文字が輪郭からはみ出す（実測で確認）。
+ */
+function charaBodyStyle_(count) {
+  var per = Math.max(1, Math.ceil(count / 2));
+  var max = (CHARA_BODY_CQW - (per - 1) * CHARA_BODY_GAP_CQW) / per;
+  return ' style="--bmax:' + bubbleFmt_(Math.min(24, max)) + 'cqw"';
 }
 
 /** キャラ画像。データURI以外は描かない（外部URL・javascript: の埋め込みを防ぐ） */
@@ -400,11 +423,57 @@ function charaFigHtml_(f) {
   return '<img class="chara-fig" src="' + escapeHtml(src) + '" alt="">';
 }
 
+/**
+ * 強調語を <em> で包む。POP の定石「一番伝えたい所だけ色を変える」を、
+ * Gemini が返した語（吹き出しに実在するものだけ validation が残す）で行う。
+ * エスケープ後の文字列に対して行うので、語自体もエスケープしてから探す。
+ */
+function emphasizeWords_(escaped, words) {
+  if (!words || !words.length) return escaped;
+  var out = escaped;
+  for (var i = 0; i < words.length; i++) {
+    var w = escapeHtml(words[i]);
+    if (!w) continue;
+    var at = out.indexOf(w);
+    // 1つの吹き出しにつき1語だけ。全部に色を付けると何も目立たなくなる
+    if (at >= 0 && out.indexOf('<em>') < 0) {
+      out = out.slice(0, at) + '<em>' + w + '</em>' + out.slice(at + w.length);
+    }
+  }
+  return out;
+}
+
 /** 吹き出し1枚。輪郭 SVG を背面に敷き、文字は span で前面に置く */
-function bubbleBoxHtml_(text, shape, seed, i) {
+function bubbleBoxHtml_(text, shape, seed, i, words) {
   var s = String(text);
-  return '<div class="b' + (s.length >= BUBBLE_LONG_LEN ? ' long' : '') + '">' +
-    bubbleSvg_(shape, seed + i * BUBBLE_SEED_STEP) + '<span>' + escapeHtml(s) + '</span></div>';
+  // 色は4本をローテーション。参考の手書きPOPは吹き出しごとに色を変えている
+  // （accent 指定時は CSS 側でその色に寄せて統一感を出す）
+  return '<div class="b h' + (i % 4) + (s.length >= BUBBLE_LONG_LEN ? ' long' : '') + '">' +
+    bubbleSvg_(shape, seed + i * BUBBLE_SEED_STEP) +
+    '<span>' + emphasizeWords_(escapeHtml(s), words) + '</span>' +
+    bubbleDecorHtml_(seed, i) + '</div>';
+}
+
+/**
+ * 吹き出しに添える小さな飾り（キラキラ・ハート・音符）。
+ * 手書きPOPの定石は「目立たせる」より「賑やかにする」で、密度そのものが効く。
+ *
+ * 紙面にランダムに散らす方式は採らない。純関数なので文字の実位置が分からず、
+ * 見出しや吹き出しの文字に重なって読めなくなるため（実測で全ケース被った）。
+ * 吹き出しの外側の角に付ければ、文字とは構造的に重ならない。
+ */
+var DECOR_GLYPHS = ['\u2726', '\u2665', '\u266a', '\u2727'];
+
+function bubbleDecorHtml_(seed, i) {
+  var rnd = bubbleRand_(seed + i * 7919 + 5381);
+  var g = DECOR_GLYPHS[Math.floor(rnd() * DECOR_GLYPHS.length) % DECOR_GLYPHS.length];
+  // 偶数番は左カラム＝紙の左余白側、奇数番は右カラム＝右余白側。
+  // 上下にずらすと隣の吹き出しの文字に重なるので、外側の余白に逃がす
+  var side = i % 2 === 0 ? 'left:-3.6cqw' : 'right:-3.6cqw';
+  return '<span class="dc d' + (i % 4) + '" style="' + side +
+    ';font-size:' + bubbleFmt_(2.6 + rnd() * 1.4) +
+    'cqw;transform:translateY(' + bubbleFmt_(rnd() * 60 - 30) +
+    '%) rotate(' + bubbleFmt_(rnd() * 40 - 20) + 'deg)">' + g + '</span>';
 }
 
 /**
@@ -421,19 +490,24 @@ function renderCharacter_(c) {
     .map(function (s) { return typeof s === 'string' ? s.trim() : ''; })
     .filter(function (s) { return s !== ''; });
   var fig = charaFigHtml_(f);
+  var words = Array.isArray(f.強調語) ? f.強調語 : [];
   var L = [], R = [];
   list.forEach(function (s, i) {
-    (i % 2 === 0 ? L : R).push(bubbleBoxHtml_(s, shape, seed, i));
+    (i % 2 === 0 ? L : R).push(bubbleBoxHtml_(s, shape, seed, i, words));
   });
 
   var q = stripQuotes_(f.生産者のひとこと);
   var who = f.生産者 ? escapeHtml(f.生産者) : '生産者';
   var quote = q
     ? '<div class="chara-quote">' + bubbleSvg_(shape, seed + 7919) +
-      '<span>「' + escapeHtml(q) + '」<i>— ' + who + 'より</i></span></div>'
+      '<span>「' + emphasizeWords_(escapeHtml(q), words) + '」<i>— ' + who + 'より</i></span></div>'
     : '';
   var price = shelfPriceHtml_(f.価格);
   var name = escapeHtml(f.商品名 || '');
+  // 切り口の印（参考写真の「旬菜」に相当）。下段が空のときに紙面が締まらないのを防ぐ。
+  // 商品型では adjust.badge で消せるので、それに合わせる
+  var badge = (c.catchAngle && adjustOf_(c).badge !== false)
+    ? '<span class="cbadge">' + escapeHtml(c.catchAngle) + '</span>' : '';
 
   return [
     '<div class="pop chara ' + v + ' ' + themeClass_(c) + accentClass_(c) + frameClass_(c) +
@@ -444,12 +518,13 @@ function renderCharacter_(c) {
     '  <div class="main"' + charaMainStyle_(f.商品名, !!fig) + '><span class="o3">' + name + '</span>' +
       '<span class="o2">' + name + '</span><span class="o1">' + name + '</span></div>',
     '</div>',
-    '<div class="chara-body">',
+    '<div class="chara-body"' + charaBodyStyle_(list.length) + '>',
     '  <div class="chara-side l">' + L.join('') + '</div>',
     '  <div class="chara-mid">' + fig + '</div>',
     '  <div class="chara-side r">' + R.join('') + '</div>',
     '</div>',
-    (quote || price) ? '<div class="chara-foot">' + quote + (price || '') + '</div>' : '',
+    (quote || price || badge)
+      ? '<div class="chara-foot">' + quote + badge + (price || '') + '</div>' : '',
     '</div>',
   ].filter(Boolean).join('\n');
 }
