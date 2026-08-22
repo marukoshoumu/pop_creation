@@ -21,7 +21,7 @@ GAS 実装用リポジトリ（将来）。**ドキュメントの正本はナ�
 
 ## このディレクトリ
 
-- `src/`（clasp・GAS 実装）、`shared/`（クライアント/サーバー共有ロジックの原本）、`tests/`（自動テスト）、`.clasp.json` を配置済み。
+- `src/`（clasp・GAS 実装）、`shared/`（クライアント/サーバー共有ロジックの原本）、`tests/`（自動テスト）、`scripts/`（ビルド・プレビュー生成）、`.clasp.json` を配置済み。
 
 ## セットアップ・デプロイ手順
 
@@ -78,6 +78,26 @@ npx clasp deploy       # 新規デプロイを作成
 - `npm run push` は `scripts/build-shared.sh` によるビルド（`shared/` 配下の共有ロジックを `src/*Js.html` の `<script>` ラップ形式に変換）を含む。
 - **`shared/popTemplates.js` を直接編集すること。`src/popTemplatesJs.html` は自動生成物であり、直接編集しても次回ビルドで上書きされる。**
 - `npx clasp push -f` を単独で実行するとビルド結果を反映しないままの `src/` を push してしまうため、コード変更後は必ず `npm run push` を使うこと（`shared/` を変更していない軽微な `src/` 直接修正のみの場合を除く）。
+
+### ローカルでの見た目・動作確認
+
+デプロイせずにブラウザで確かめる。どちらも出力先は `$TMPDIR/hureai-preview/`（`PREVIEW_OUT` で変更可）。
+
+```bash
+# ① POP のレイアウト検証: A4実寸で全パターンを並べる
+node scripts/preview-chara.js
+open $TMPDIR/hureai-preview/chara.html
+
+# ② アプリの画面遷移: google.script.run をスタブしてGAS無しで動かす
+node scripts/preview-app.js
+cd $TMPDIR/hureai-preview && python3 -m http.server 8731
+# → http://localhost:8731/app.html を開く（file:// では動かない）
+```
+
+- **A4実寸で描くのが要点。** フォントは `cqw`（コンテナ基準）指定なので、縮小した箱で描くと
+  印刷時の見た目と一致しない。`preview-chara.js` は実寸で描いたうえで表示用に `scale` を掛ける。
+- 破綻の機械検査（はみ出し・文字が輪郭を超える・輪郭が切れる）はブラウザのコンソールで行う。
+  スニペットは `scripts/preview-chara.js` の冒頭コメントにある。
 
 ## ナレッジ更新
 
