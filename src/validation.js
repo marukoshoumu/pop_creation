@@ -84,7 +84,32 @@ function validateExplainFields(obj) {
   return { fields: fields, missing: missing };
 }
 
+/* 吹き出しの上限。3カラムの左右カラムに4件ずつ収まる上限（設計書 §4.1） */
+var BUBBLE_MAX = 8;
+/* これ以上は縮小しても収まらないので採用しない。文字数で切ると助詞の途中で切れるため切らない */
+var BUBBLE_MAX_LEN = 18;
+
+function validateCharacterFields(obj) {
+  const o = (obj && typeof obj === 'object') ? obj : {};
+  const 吹き出し = asStringArray_(o['吹き出し'])
+    .filter(function (s) { return s.length <= BUBBLE_MAX_LEN; })
+    .slice(0, BUBBLE_MAX);
+  const fields = {
+    商品名: asString_(o['商品名']),
+    吹き出し: 吹き出し,
+    生産者: asString_(o['生産者']),
+    生産者のひとこと: asString_(o['生産者のひとこと']),
+    価格: asPriceString_(o['価格']),
+  };
+  const missing = [];
+  if (!fields.商品名) missing.push('商品名');
+  if (fields.吹き出し.length === 0) missing.push('吹き出し');
+  return { fields: fields, missing: missing };
+}
+
 // Node テスト用エクスポート（GAS では module が未定義なので無視される）
 if (typeof module !== 'undefined') {
-  module.exports = { parseGeminiJson, validateProductFields, validateExplainFields };
+  module.exports = {
+    parseGeminiJson, validateProductFields, validateExplainFields, validateCharacterFields,
+  };
 }

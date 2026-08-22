@@ -66,3 +66,73 @@ test('validateExplainFields: 比較値 0 は0除算になるため比較デー�
   assert.strictEqual(r.fields.比較データ.length, 1);
   assert.strictEqual(r.fields.比較データ[0].ラベル, 'ビタミンE');
 });
+
+/* ===== キャラクター型 ===== */
+
+test('validateCharacterFields: 完全な応答', () => {
+  const r = v.validateCharacterFields({
+    商品名: '幸水梨',
+    吹き出し: ['みずみずしさたっぷり!', '採れたて新鮮!', 'シャリッと食感!'],
+    生産者: '佐藤さん', 生産者のひとこと: '今年は雨が少なくて甘くなったよ', 価格: 480,
+  });
+  assert.strictEqual(r.fields.商品名, '幸水梨');
+  assert.strictEqual(r.fields.吹き出し.length, 3);
+  assert.strictEqual(r.fields.価格, '480');
+  assert.deepStrictEqual(r.missing, []);
+});
+
+test('validateCharacterFields: 空要素は除去する', () => {
+  const r = v.validateCharacterFields({
+    商品名: '梨', 吹き出し: ['あまい!', '', '   ', null, 123, 'ジューシー!'],
+  });
+  assert.deepStrictEqual(r.fields.吹き出し, ['あまい!', 'ジューシー!']);
+});
+
+test('validateCharacterFields: 19字以上は切らずに除外する（文の途中で切らない）', () => {
+  const long19 = 'あ'.repeat(19);
+  const ok18 = 'い'.repeat(18);
+  const r = v.validateCharacterFields({ 商品名: '梨', 吹き出し: [ok18, long19] });
+  assert.deepStrictEqual(r.fields.吹き出し, [ok18], '18字は残し19字は落とす');
+});
+
+test('validateCharacterFields: 上限8件', () => {
+  const many = Array.from({ length: 12 }, (_, i) => 'あまい' + i);
+  const r = v.validateCharacterFields({ 商品名: '梨', 吹き出し: many });
+  assert.strictEqual(r.fields.吹き出し.length, 8);
+  assert.deepStrictEqual(r.fields.吹き出し[0], 'あまい0', '先頭から採る');
+});
+
+test('validateCharacterFields: 3件でもエラーにしない（下限なし）', () => {
+  const r = v.validateCharacterFields({ 商品名: '梨', 吹き出し: ['あまい!', '新鮮!', '旬!'] });
+  assert.strictEqual(r.fields.吹き出し.length, 3);
+  assert.deepStrictEqual(r.missing, []);
+});
+
+test('validateCharacterFields: 欠け・型違いは空値化して missing に列挙', () => {
+  const r = v.validateCharacterFields({});
+  assert.strictEqual(r.fields.商品名, '');
+  assert.deepStrictEqual(r.fields.吹き出し, []);
+  assert.strictEqual(r.fields.価格, '');
+  assert.strictEqual(r.fields.生産者, '');
+  assert.strictEqual(r.fields.生産者のひとこと, '');
+  assert.deepStrictEqual(r.missing, ['商品名', '吹き出し']);
+});
+
+test('validateCharacterFields: null / 非オブジェクトでも落ちない', () => {
+  [null, undefined, 'x', 42].forEach((bad) => {
+    const r = v.validateCharacterFields(bad);
+    assert.deepStrictEqual(r.fields.吹き出し, []);
+    assert.deepStrictEqual(r.missing, ['商品名', '吹き出し']);
+  });
+});
+
+test('validateCharacterFields: 吹き出しが配列でなくても落ちない', () => {
+  const r = v.validateCharacterFields({ 商品名: '梨', 吹き出し: 'あまい!' });
+  assert.deepStrictEqual(r.fields.吹き出し, []);
+  assert.deepStrictEqual(r.missing, ['吹き出し']);
+});
+
+test('validateCharacterFields: 価格は自由テキストをそのまま保持（既存の任意価格仕様と同じ）', () => {
+  assert.strictEqual(v.validateCharacterFields({ 価格: 'S 300円 / L 500円' }).fields.価格, 'S 300円 / L 500円');
+  assert.strictEqual(v.validateCharacterFields({ 価格: null }).fields.価格, '');
+});
