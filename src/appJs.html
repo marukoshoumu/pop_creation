@@ -1,7 +1,8 @@
 <script>
 function initialState_() {
   return { popType: 'product', fontTheme: 'fude', decoTheme: 'plain', fontScale: 1,
-    accent: '', stampPos: 'tr', badge: true, producerFileId: '',
+    accent: '', stampPos: 'tr', badge: true, producerFileId: '', characterFileId: '',
+    roughSeed: 1,   // 手描き線の乱数シード。3案作成時に確定し内容JSONに保存する
     frame: '', sdeco: '', psize: 'm', ppos: 'l',
     inputText: '', audio: null, fields: null, missing: [], catches: [], selectedIndex: 0, content: null, fromReprint: false };
 }
@@ -47,7 +48,11 @@ document.getElementById('error-close').addEventListener('click', function () {
 
 /* ===== 生産者マスタ（顔イラスト） ===== */
 var producers_ = null;    // マスタ一覧のキャッシュ（登録時に無効化）
-var portraitCache_ = {};  // イラストFileID -> データURI
+/* renderPop が描ける種別。履歴サムネ・再印刷のホワイトリストに使う
+   （スモークテスト行の {} や旧形式を弾くため、type は明示的に照合する） */
+var RENDERABLE_TYPES = { product: 1, explain: 1, character: 1 };
+
+var portraitCache_ = {};  // イラストFileID -> データURI（似顔絵・キャラ共用）
 
 /** データURIの白背景を透過に切り抜いた PNG データURIを返す（失敗時は元のURIのまま続行） */
 function cutoutPortraitUri_(uri) {
@@ -81,13 +86,31 @@ function fetchPortrait_(fileId) {
   }).catch(function () { return null; });  // 取得失敗はイラスト無しで続行
 }
 
-/** 内容JSONには fileId のみ保存。描画直前にキャッシュ済みイラストを fields に注入する */
+/**
+ * 内容JSONには fileId のみ保存。描画直前にキャッシュ済みイラストを fields に注入する。
+ * 似顔絵とキャラは同じ Drive フォルダ・同じキャッシュ・同じ取得APIを共有し、
+ * content 上のキー名と fields への注入名だけが異なる（設計書 §3.3）。
+ */
 function withPortrait_(content) {
-  var id = content && content.producerFileId;
-  if (!id || !portraitCache_[id]) return content;
+  if (!content) return content;
+  var add = {};
+  if (content.producerFileId && portraitCache_[content.producerFileId]) {
+    add.生産者イラスト = portraitCache_[content.producerFileId];
+  }
+  if (content.characterFileId && portraitCache_[content.characterFileId]) {
+    add.キャライラスト = portraitCache_[content.characterFileId];
+  }
+  if (!Object.keys(add).length) return content;
   var c = Object.assign({}, content);
-  c.fields = Object.assign({}, content.fields, { 生産者イラスト: portraitCache_[id] });
+  c.fields = Object.assign({}, content.fields, add);
   return c;
+}
+
+/** content が参照する未取得のイラストFileID（似顔絵・キャラ両方） */
+function pendingImageIds_(content) {
+  if (!content) return [];
+  return [content.producerFileId, content.characterFileId]
+    .filter(function (id) { return id && !portraitCache_[id]; });
 }
 
 /* ===== 画面1: ホーム ===== */
@@ -102,7 +125,7 @@ function loadHome() {
         var preview = '<div class="muted" style="padding:20px;text-align:center">' + escapeHtml(p.商品名) + '</div>';
         try {
           var c = JSON.parse(p.内容JSON);
-          if (c && (c.type === 'product' || c.type === 'explain') && c.fields) {
+          if (c && RENDERABLE_TYPES[c.type] && c.fields) {
             preview = '<div class="pick-preview">' + renderPop(withPortrait_(c)) + '</div>';
           }
         } catch (e) { /* 壊れた行はテキスト表示にフォールバック */ }
@@ -123,8 +146,7 @@ function loadHome() {
     var need = {};
     list.forEach(function (p) {
       try {
-        var c = JSON.parse(p.内容JSON);
-        if (c && c.producerFileId && !portraitCache_[c.producerFileId]) need[c.producerFileId] = 1;
+        pendingImageIds_(JSON.parse(p.内容JSON)).forEach(function (id) { need[id] = 1; });
       } catch (e) { /* 壊れた行は無視 */ }
     });
     var missing = Object.keys(need);
@@ -142,7 +164,7 @@ function restoreContent_(p) {
   try { content = JSON.parse(p.内容JSON); }
   catch (e) { showError('このPOPのデータを読み込めませんでした。'); return null; }
   // 空/壊れた履歴行（例: スモークテスト行の {}）を弾く
-  if (!content || (content.type !== 'product' && content.type !== 'explain') || !content.fields) {
+  if (!content || !RENDERABLE_TYPES[content.type] || !content.fields) {
     showError('このPOPは再表示できません（テスト用データか、古い形式の可能性があります）。');
     return null;
   }
@@ -178,6 +200,9 @@ function editPop(p) {
   state.psize = adj.psize === 's' || adj.psize === 'l' ? adj.psize : 'm';
   state.ppos = adj.ppos === 'r' ? 'r' : 'l';
   state.producerFileId = content.producerFileId || '';
+  state.characterFileId = content.characterFileId || '';
+  // 保存済みの seed を使う。editPop は requestCatches を通らないので上書きされない
+  state.roughSeed = content.roughSeed || 1;
   state.fields = content.fields;
   state.missing = [];
   state.fromReprint = false;  // 編集は通常フローに合流する
@@ -486,10 +511,17 @@ document.getElementById('confirm-back').addEventListener('click', function () { 
 
 /* ===== 画面4: 3案選択 ===== */
 var PRODUCT_VARIANTS = ['v1', 'v2', 'v3'];
+var CHARACTER_VARIANTS = ['c1', 'c2', 'c3'];
 var EXPLAIN_VARIANTS = ['e1', 'e2', 'e3'];
 
+function variantsFor_(popType) {
+  if (popType === 'product') return PRODUCT_VARIANTS;
+  if (popType === 'character') return CHARACTER_VARIANTS;
+  return EXPLAIN_VARIANTS;
+}
+
 function contentFor_(i) {
-  var variants = state.popType === 'product' ? PRODUCT_VARIANTS : EXPLAIN_VARIANTS;
+  var variants = variantsFor_(state.popType);
   var c = state.catches[i] || state.catches[0];
   return {
     type: state.popType,
@@ -499,15 +531,20 @@ function contentFor_(i) {
     adjust: { stamp: state.stampPos, badge: state.badge,
       frame: state.frame, sdeco: state.sdeco, psize: state.psize, ppos: state.ppos },
     producerFileId: state.producerFileId || '',
+    characterFileId: state.characterFileId || '',
+    roughSeed: state.roughSeed,
     catch: c.キャッチ, catchAngle: c.切り口,
     fields: state.fields,
   };
 }
 
 function renderVariants() {
-  // 似顔絵が未取得なら取得後に一度だけ描き直す
-  if (state.producerFileId && !portraitCache_[state.producerFileId]) {
-    fetchPortrait_(state.producerFileId).then(function (uri) { if (uri) rerenderKeepSelection_(); });
+  // イラスト（似顔絵・キャラ）が未取得なら取得後に一度だけ描き直す
+  var pending = pendingImageIds_(contentFor_(0));
+  if (pending.length) {
+    Promise.all(pending.map(fetchPortrait_)).then(function (r) {
+      if (r.some(Boolean)) rerenderKeepSelection_();
+    });
   }
   var picks = document.getElementById('variant-picks');
   var n = Math.min(3, state.catches.length || 1);
@@ -662,22 +699,35 @@ document.getElementById('variants-back').addEventListener('click', function () {
 function renderPrint() {
   var c = state.content;
   document.getElementById('print-preview').innerHTML = renderPop(withPortrait_(c));
-  // 再印刷など未取得の似顔絵は、取得後に一度だけ描き直す
-  if (c.producerFileId && !portraitCache_[c.producerFileId]) {
-    fetchPortrait_(c.producerFileId).then(function (uri) {
-      if (uri && state.content === c) {
-        document.getElementById('print-preview').innerHTML = renderPop(withPortrait_(c));
-      }
-    });
-  }
+  // 再印刷など未取得のイラスト（似顔絵・キャラ）は、取得後に一度だけ描き直す。
+  // window.print() は同期実行なので、取得中は印刷ボタンを押させない
+  // （押せると紙にイラストが載らないまま出てしまう）
+  var pending = pendingImageIds_(c);
+  if (!pending.length) { setPrintBusy_(false); return; }
+  setPrintBusy_(true, 'イラストを読み込んでいます…');
+  Promise.all(pending.map(fetchPortrait_)).then(function (r) {
+    if (state.content !== c) return;   // 別のPOPに移っていたら触らない
+    if (r.some(Boolean)) {
+      document.getElementById('print-preview').innerHTML = renderPop(withPortrait_(c));
+    }
+    setPrintBusy_(false);
+  });
+}
+
+/** 印刷ボタンの押下可否。イラスト取得中は押させない（window.print は同期実行のため） */
+function setPrintBusy_(busy, message) {
+  var btn = document.getElementById('btn-print');
+  btn.disabled = !!busy;
+  btn.textContent = busy ? '⏳ ' + (message || '準備中…') : '🖨 印刷する（A4）';
 }
 
 function popRecord_() {
   var f = state.content.fields;
+  var t = state.content.type;
   return {
-    種別: state.content.type === 'product' ? '商品型' : '説明型',
-    サイズ: state.content.type === 'product' ? '棚札' : 'A4縦',
-    商品名: state.content.type === 'product' ? f.商品名 : f.主題,
+    種別: t === 'product' ? '商品型' : t === 'character' ? 'キャラクター型' : '説明型',
+    サイズ: t === 'product' ? '棚札' : 'A4縦',
+    商品名: t === 'explain' ? f.主題 : f.商品名,
     内容JSON: JSON.stringify(state.content),
   };
 }
@@ -728,6 +778,11 @@ function savePopWithPng_() {
 
 document.getElementById('btn-print').addEventListener('click', function () {
   if (saving_) return;
+  // 二重の保険: 取得が終わっていないなら印刷しない（ボタンは無効化済みだが状態ずれに備える）
+  if (pendingImageIds_(state.content).length) {
+    showError('イラストの読み込みが終わるまで少しお待ちください。');
+    return;
+  }
   var area = document.getElementById('print-area');
   area.innerHTML = renderPop(withPortrait_(state.content));
   window.print();

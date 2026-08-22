@@ -28,6 +28,9 @@ body {
 }
 .btn.big { font-size: 1.05rem; padding: 16px 34px; }
 .btn.ghost { background: #fff; color: var(--orange); border: 2px solid var(--orange); box-shadow: none; }
+/* 無効なボタンは押せると見えないようにする（似顔絵の保存・イラスト取得中の印刷） */
+.btn:disabled { background: #cfc8b8; color: #fff; box-shadow: none; cursor: not-allowed; }
+.btn.ghost:disabled { background: #f2efe8; color: #a89f8c; border-color: #d8d2c4; }
 .btn.mini { font-size: .72rem; padding: 5px 14px; border-radius: 7px; }
 
 .field { margin-bottom: 18px; }
