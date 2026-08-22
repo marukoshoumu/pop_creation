@@ -43,6 +43,23 @@ var EXTRACT_SCHEMA_EXPLAIN = {
   required: ['主題'],
 };
 
+var EXTRACT_SCHEMA_CHARACTER = {
+  type: 'OBJECT',
+  properties: {
+    商品名: { type: 'STRING' },
+    吹き出し: {
+      type: 'ARRAY',
+      description: 'POPに散らす短い言葉。各8〜14文字。インタビュー中の言葉をそのまま使い言い換えない。' +
+        '4〜8件。例:「みずみずしさたっぷり!」「採れたて新鮮!」',
+      items: { type: 'STRING' },
+    },
+    生産者: { type: 'STRING', description: '生産者の人名（例: 佐藤さん）。無ければ空' },
+    生産者のひとこと: { type: 'STRING', description: '生産者本人の言葉をほぼそのまま1文。無ければ空' },
+    価格: { type: 'STRING', nullable: true, description: '税込価格。単一なら数字のみ。複数・範囲はそのまま。明言が無ければ空' },
+  },
+  required: ['商品名', '吹き出し'],
+};
+
 var CATCHES_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -61,7 +78,34 @@ var CATCHES_SCHEMA = {
   required: ['案'],
 };
 
+/**
+ * キャラクター型の抽出プロンプト。2026-07-17 の「原文の鍵フレーズをそのまま」方針を踏襲する。
+ * 参考写真の吹き出しは短い実感の言葉であり、コピーライター文体への変換は逆効果になる。
+ */
+function buildCharacterExtractPrompt(extra) {
+  var lines = [
+    'あなたは産直売り場のPOP作成アシスタントです。',
+    '以下の生産者インタビュー（音声の場合は聞き取ってから）から、キャラクターPOPに使う情報を抽出してください。',
+    '抽出項目: 商品名 / 吹き出し（4〜8件）/ 生産者（人名）/ 生産者のひとこと / 価格（明言が無ければ空）。',
+    '',
+    '「吹き出し」のルール:',
+    '・インタビュー中の言葉をそのまま使う。言い換え・比喩の追加・広告文への整形は禁止',
+    '・1件8〜14文字。長い場合のみ意味が通る範囲で短く切る',
+    '・体言止めか短い感嘆（例:「みずみずしさたっぷり!」「採れたて新鮮!」「シャリッと食感!」）',
+    '・内容が被らないこと（同じアピールの言い換えを並べない）',
+    '・価格・商品名は吹き出しに入れない（別枠で印字されます）',
+    '・「美味しい」「絶品」「こだわり」など汎用ほめ言葉を新たに足さない',
+    '・語れる内容が4件に届かないときは、足りないまま返す（創作で埋めない）',
+    '',
+    '「生産者のひとこと」は、インタビュー中の生産者本人の言葉を一人称の話し言葉のままほぼそのまま',
+    '抜き出してください（要約や敬語化で加工しない。方言もそのまま）。発言が無ければ空にしてください。',
+  ];
+  if (extra) lines.push('', '追加指示:', extra);
+  return lines.join('\n');
+}
+
 function buildExtractPrompt(popType, extra) {
+  if (popType === 'character') return buildCharacterExtractPrompt(extra);
   var base;
   if (popType === 'product') {
     base = [
@@ -115,11 +159,18 @@ function buildCatchesPrompt(fields, popType, avoid) {
     lines.push('', '前回の案と似たフレーズは避けてください。前回の案:');
     avoid.forEach(function (s) { lines.push('・' + s); });
   }
+  if (popType === 'character') {
+    lines.push('',
+      'このPOPはキャラクター型です。擬人化したキャラの上に置く見出しになります。',
+      '擬音語を使った短い感嘆（例:「シャリッ! ジュワ〜ッ!」）も、原文にその表現があれば採用してよい。',
+      'ただし原文に無い擬音語を創作して足すことはしない。');
+  }
   lines.push(
     '',
     '商品情報:',
     JSON.stringify(fields),
-    '種別: ' + (popType === 'product' ? '商品型（棚札）' : '説明型（A4）')
+    '種別: ' + (popType === 'product' ? '商品型（棚札）'
+      : popType === 'character' ? 'キャラクター型（A4）' : '説明型（A4）')
   );
   return lines.join('\n');
 }
@@ -144,6 +195,31 @@ function buildPortraitPrompt(touch) {
   ].join('\n');
 }
 
+/* ===== 擬人化キャラ（商品名→イラスト） ===== */
+var CHARACTER_TOUCHES = {
+  marker: 'カラーマーカーで塗った手描き風',
+  enpitsu: 'あたたかみのある色鉛筆画',
+  suisai: 'やわらかい水彩画',
+};
+
+/**
+ * 商品名から擬人化キャラを描くプロンプト。touch 不正時はマーカーにフォールバック。
+ * 「はっきりした黒い輪郭線」は必須。淡い絵はクリーム色の紙に載ると溶けて見辛くなる
+ * （2026-07-20 に似顔絵で白フチを後付けした件の根本側の対処）。
+ */
+function buildCharacterPrompt(name, touch, mood) {
+  var style = CHARACTER_TOUCHES[touch] || CHARACTER_TOUCHES.marker;
+  var lines = [
+    '「' + String(name || '') + '」を擬人化したキャラクターイラストを1体描いてください。産直売り場の手作りPOPに載せます。',
+    'スタイル: ' + style + '。はっきりした黒い輪郭線。',
+    '構図: 全身を1体、正面向き、白背景。画面いっぱいに収める。',
+    '表情は笑顔で、こどもにも親しまれる素朴な絵柄。',
+    '重要: 文字・数字・ロゴ・吹き出し・署名・透かしは一切描かないでください。イラストのみ。',
+  ];
+  if (mood) lines.splice(1, 0, 'キャラクターの雰囲気: ' + mood);
+  return lines.join('\n');
+}
+
 function buildGeminiRequest(opts) {
   var parts = [];
   if (opts.audio) {
@@ -163,6 +239,7 @@ function buildGeminiRequest(opts) {
 if (typeof module !== 'undefined') {
   module.exports = {
     buildExtractPrompt, buildCatchesPrompt, buildGeminiRequest, buildPortraitPrompt,
-    EXTRACT_SCHEMA_PRODUCT, EXTRACT_SCHEMA_EXPLAIN, CATCHES_SCHEMA,
+    buildCharacterExtractPrompt, buildCharacterPrompt,
+    EXTRACT_SCHEMA_PRODUCT, EXTRACT_SCHEMA_EXPLAIN, EXTRACT_SCHEMA_CHARACTER, CATCHES_SCHEMA,
   };
 }

@@ -100,3 +100,96 @@ test('buildExtractPrompt(product): 価格の抽出ルール（単一は数字の
   assert.ok(s.includes('単一価格'), '単一価格の指示がない');
   assert.ok(s.includes('言われたとおり'), '複数価格の指示がない');
 });
+
+/* ===== キャラクター型 ===== */
+
+test('EXTRACT_SCHEMA_CHARACTER: 吹き出しが必須・アピールポイントは持たない', () => {
+  const s = p.EXTRACT_SCHEMA_CHARACTER;
+  assert.deepStrictEqual(s.required, ['商品名', '吹き出し']);
+  assert.strictEqual(s.properties.吹き出し.type, 'ARRAY');
+  assert.strictEqual(s.properties.吹き出し.items.type, 'STRING');
+  assert.ok(!('アピールポイント' in s.properties), 'アピールポイントは商品型のフィールド');
+  assert.ok(!('比較データ' in s.properties), '比較データは説明型のフィールド');
+  assert.ok(s.properties.価格.nullable, '価格は任意');
+  assert.strictEqual(s.properties.価格.type, 'STRING', '価格は文字列（複数価格対応）');
+});
+
+test('buildExtractPrompt: character は専用プロンプトに委譲する', () => {
+  const c = p.buildExtractPrompt('character', '');
+  assert.strictEqual(c, p.buildCharacterExtractPrompt(''));
+  assert.ok(c.includes('吹き出し'));
+  assert.ok(!c.includes('比較データ'), '説明型の指示が混ざっている');
+  assert.ok(!c.includes('アピールポイント'), '商品型の指示が混ざっている');
+});
+
+test('buildExtractPrompt: 既存2種別の文言は変わらない（回帰防止）', () => {
+  assert.ok(p.buildExtractPrompt('product', '').includes('アピールポイント'));
+  assert.ok(p.buildExtractPrompt('explain', '').includes('比較データ'));
+  // 未知の種別は従来どおり説明型にフォールバック
+  assert.strictEqual(p.buildExtractPrompt('zzz', ''), p.buildExtractPrompt('explain', ''));
+});
+
+test('buildCharacterExtractPrompt: 原文そのまま・字数・件数の指示が入る', () => {
+  const s = p.buildCharacterExtractPrompt('');
+  assert.ok(/言い換え/.test(s), '言い換え禁止の指示がない');
+  assert.ok(s.includes('8〜14'), '字数の指示がない');
+  assert.ok(s.includes('4〜8'), '件数の指示がない');
+  assert.ok(/創作で埋めない|創作/.test(s), '不足時に創作しない指示がない');
+});
+
+test('buildCharacterExtractPrompt: 追加指示を末尾に足す / 空なら足さない', () => {
+  assert.ok(p.buildCharacterExtractPrompt('方言はそのまま').includes('方言はそのまま'));
+  assert.ok(!p.buildCharacterExtractPrompt('').includes('追加指示'));
+});
+
+test('buildCatchesPrompt: 種別ラベルが3値になる', () => {
+  const f = { 商品名: '梨', 吹き出し: ['あまい!'] };
+  assert.ok(p.buildCatchesPrompt(f, 'product').includes('商品型（棚札）'));
+  assert.ok(p.buildCatchesPrompt(f, 'explain').includes('説明型（A4）'));
+  const c = p.buildCatchesPrompt(f, 'character');
+  assert.ok(c.includes('キャラクター型（A4）'), 'character が説明型と誤表示される');
+  assert.ok(!c.includes('説明型（A4）'));
+});
+
+test('buildCatchesPrompt: character は擬音語を許すが創作は禁じる指示が入る', () => {
+  const c = p.buildCatchesPrompt({ 商品名: '梨' }, 'character');
+  assert.ok(/擬音語|オノマトペ/.test(c), 'キャラクター型専用のトーン指示がない');
+  assert.ok(/創作/.test(c), '無い擬音語を創作しない指示がない');
+  // 既存2種別にはこの指示を混ぜない
+  assert.ok(!/擬音語/.test(p.buildCatchesPrompt({}, 'explain')));
+});
+
+test('buildCharacterPrompt: 商品名・画風・文字禁止・輪郭線が入る', () => {
+  const s = p.buildCharacterPrompt('とうもろこし', 'marker', '');
+  assert.ok(s.includes('とうもろこし'));
+  assert.ok(s.includes('マーカー'), '画風の指定がない');
+  assert.ok(s.includes('黒い輪郭線'), '紙に溶けないための輪郭指定がない');
+  assert.ok(/文字・数字・ロゴ/.test(s), '文字を描かせない指示がない');
+  assert.ok(s.includes('白背景'), '切り抜き前提の白背景指定がない');
+});
+
+test('buildCharacterPrompt: 不正な画風は marker にフォールバック', () => {
+  assert.strictEqual(p.buildCharacterPrompt('梨', 'xxx', ''), p.buildCharacterPrompt('梨', 'marker', ''));
+  assert.strictEqual(p.buildCharacterPrompt('梨', undefined, ''), p.buildCharacterPrompt('梨', 'marker', ''));
+});
+
+test('buildCharacterPrompt: 画風3種はそれぞれ違う指示になる', () => {
+  const m = p.buildCharacterPrompt('梨', 'marker', '');
+  const e = p.buildCharacterPrompt('梨', 'enpitsu', '');
+  const s = p.buildCharacterPrompt('梨', 'suisai', '');
+  assert.notStrictEqual(m, e);
+  assert.notStrictEqual(e, s);
+  assert.ok(e.includes('色鉛筆'));
+  assert.ok(s.includes('水彩'));
+});
+
+test('buildCharacterPrompt: 雰囲気は空なら行そのものを出さない', () => {
+  assert.ok(!p.buildCharacterPrompt('梨', 'marker', '').includes('雰囲気'));
+  const s = p.buildCharacterPrompt('梨', 'marker', '燕尾服を着た紳士');
+  assert.ok(s.includes('燕尾服を着た紳士'));
+  assert.ok(s.includes('雰囲気'));
+});
+
+test('buildCharacterPrompt: 商品名が空でも落ちない', () => {
+  assert.ok(p.buildCharacterPrompt(undefined, 'marker', '').includes('擬人化'));
+});
