@@ -290,3 +290,65 @@ test('renderPop(explain): ひとことがあれば吹き出し（quote）が出�
   const e1 = t.renderPop({ ...explainContent, fields: withQ });
   assert.ok(e1.includes('class="quote"'), 'e1 に吹き出しが出ていない');
 });
+
+/* ===== bubblePath_（手描き風輪郭・純関数） ===== */
+
+test('bubblePath_: 同じ seed と shape なら常に同じ path（再印刷の再現性）', () => {
+  const a = t.bubblePath_('cloud', 48213);
+  const b = t.bubblePath_('cloud', 48213);
+  assert.strictEqual(a, b);
+});
+
+test('bubblePath_: seed が違えば path も違う', () => {
+  assert.notStrictEqual(t.bubblePath_('cloud', 1), t.bubblePath_('cloud', 2));
+});
+
+test('bubblePath_: shape 3種はそれぞれ違う path を返す', () => {
+  const cloud = t.bubblePath_('cloud', 7);
+  const rough = t.bubblePath_('rough', 7);
+  const round = t.bubblePath_('round', 7);
+  assert.notStrictEqual(cloud, rough);
+  assert.notStrictEqual(rough, round);
+  assert.notStrictEqual(cloud, round);
+});
+
+test('bubblePath_: 閉じたパスで NaN を含まない', () => {
+  ['cloud', 'rough', 'round'].forEach((shape) => {
+    const d = t.bubblePath_(shape, 12345);
+    assert.ok(d.startsWith('M'), shape + ': M で始まっていない');
+    assert.ok(d.endsWith('Z'), shape + ': Z で閉じていない');
+    assert.ok(!/NaN|Infinity|undefined/.test(d), shape + ': 不正な数値が入っている: ' + d);
+  });
+});
+
+test('bubblePath_: 不正な shape / seed でも例外を投げず path を返す', () => {
+  assert.ok(t.bubblePath_('xxx', 0).startsWith('M'));
+  assert.ok(t.bubblePath_(undefined, undefined).startsWith('M'));
+  assert.ok(t.bubblePath_('cloud', -5).startsWith('M'));
+  assert.ok(t.bubblePath_('cloud', 'abc').startsWith('M'));
+});
+
+test('bubblePath_: 座標が viewBox から大きく外れない', () => {
+  ['cloud', 'rough', 'round'].forEach((shape) => {
+    const nums = t.bubblePath_(shape, 4242).match(/-?\d+(\.\d+)?/g).map(Number);
+    nums.forEach((n) => {
+      assert.ok(n >= -20 && n <= 120, shape + ': 座標が範囲外 ' + n);
+    });
+  });
+});
+
+test('bubbleSvg_: preserveAspectRatio=none の svg で path を包む', () => {
+  const svg = t.bubbleSvg_('cloud', 99);
+  assert.ok(svg.includes('viewBox="0 0 100 60"'));
+  assert.ok(svg.includes('preserveAspectRatio="none"'));
+  assert.ok(svg.includes('<path d="M'));
+  assert.ok(svg.includes('class="bsvg bsvg-cloud"'));
+});
+
+test('bubbleSvg_: shape 別クラスを出す（rough だけ余白を広げるために CSS が必要）', () => {
+  assert.ok(t.bubbleSvg_('rough', 1).includes('bsvg-rough'));
+  assert.ok(t.bubbleSvg_('round', 1).includes('bsvg-round'));
+  // 不正な shape は round 扱い（未知のクラス名を出さない）
+  assert.ok(t.bubbleSvg_('zzz', 1).includes('bsvg-round'));
+  assert.ok(!t.bubbleSvg_('zzz', 1).includes('bsvg-zzz'));
+});

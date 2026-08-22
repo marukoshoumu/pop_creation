@@ -14,6 +14,69 @@ function escapeHtml(s) {
 
 /** エスケープ後、改行(\n)を <br> に変換（キャッチの任意改行を反映）。
  * 空行（連続改行）は1つの <br> にまとめる — 棚札の行数制限に空行が食われて文字が消えるのを防ぐ */
+/* ===== 手描き風の吹き出し輪郭（依存なしの純関数） =====
+ * DOM を触らないので renderPop が返す HTML 文字列にそのまま埋め込める。
+ * 印刷経路（appJs の window.print()）は innerHTML 代入と同一タックで走るため、
+ * DOM 測定後に描く後段パス方式では間に合わない。seed 固定で再印刷も同じ線になる。
+ */
+var BUBBLE_W = 100, BUBBLE_H = 60;
+/* 有効な輪郭の種類。不正値は round 扱い */
+var CHARACTER_SHAPE_NAMES = { cloud: 1, rough: 1, round: 1 };
+
+/** 線形合同法。seed から 0〜1 の擬似乱数を順に返す（Math.random を使わない = 再現可能） */
+function bubbleRand_(seed) {
+  var s = Math.abs(Math.floor(Number(seed))) || 1;
+  return function () {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    return s / 0x7fffffff;
+  };
+}
+
+function bubbleFmt_(v) { return Math.round(v * 10) / 10; }
+
+/**
+ * 吹き出しの輪郭パス（viewBox 0 0 100 60 前提。CSS 側で箱いっぱいに伸ばす）。
+ * 周上の点を結ぶ制御点を外へ張り出すと雲形、内へ引くとギザギザになる。
+ * shape: 'cloud'=もこもこ雲形 / 'rough'=ギザギザ / 'round'=角丸（既定）
+ */
+function bubblePath_(shape, seed) {
+  var rnd = bubbleRand_(seed);
+  var n, bulge, jitter;
+  if (shape === 'cloud') { n = 14; bulge = 1.35; jitter = 1.6; }
+  else if (shape === 'rough') { n = 18; bulge = 0.72; jitter = 2.2; }
+  // round は分割を粗く・揺らぎを大きくしないと機械描画の楕円に見えてしまう
+  else { n = 12; bulge = 1.04; jitter = 2.4; }
+  var cx = BUBBLE_W / 2, cy = BUBBLE_H / 2;
+  var rx = cx - 4, ry = cy - 4;
+  var pts = [];
+  for (var i = 0; i < n; i++) {
+    var a = (i / n) * Math.PI * 2;
+    pts.push([cx + Math.cos(a) * (rx + (rnd() - 0.5) * jitter),
+      cy + Math.sin(a) * (ry + (rnd() - 0.5) * jitter)]);
+  }
+  var d = 'M' + bubbleFmt_(pts[0][0]) + ',' + bubbleFmt_(pts[0][1]);
+  for (var k = 0; k < n; k++) {
+    var p = pts[k], q = pts[(k + 1) % n];
+    var mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+    d += 'Q' + bubbleFmt_(cx + (mx - cx) * bulge) + ',' + bubbleFmt_(cy + (my - cy) * bulge) +
+      ' ' + bubbleFmt_(q[0]) + ',' + bubbleFmt_(q[1]);
+  }
+  return d + 'Z';
+}
+
+/**
+ * 輪郭 SVG。生成に失敗しても POP は出す（CSS の実線吹き出しのまま残る）。
+ * shape をクラスに出すのは、輪郭が内側に食い込む rough だけ余白を広げる必要があるため
+ * （外接矩形と同じ余白では文字が線を跨ぐ）。
+ */
+function bubbleSvg_(shape, seed) {
+  var d;
+  try { d = bubblePath_(shape, seed); } catch (e) { return ''; }
+  var kind = CHARACTER_SHAPE_NAMES[shape] ? shape : 'round';
+  return '<svg class="bsvg bsvg-' + kind + '" viewBox="0 0 ' + BUBBLE_W + ' ' + BUBBLE_H + '" ' +
+    'preserveAspectRatio="none" aria-hidden="true"><path d="' + d + '"/></svg>';
+}
+
 function nl2brHtml_(s) {
   return escapeHtml(s).replace(/(?:[ \t]*\r?\n)+[ \t]*/g, '<br>');
 }
@@ -312,6 +375,6 @@ function renderPop(content) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { renderPop, escapeHtml };
+  module.exports = { renderPop, escapeHtml, bubblePath_, bubbleSvg_ };
 }
 </script>
