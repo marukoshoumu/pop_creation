@@ -352,3 +352,182 @@ test('bubbleSvg_: shape 別クラスを出す（rough だけ余白を広げる�
   assert.ok(t.bubbleSvg_('zzz', 1).includes('bsvg-round'));
   assert.ok(!t.bubbleSvg_('zzz', 1).includes('bsvg-zzz'));
 });
+
+/* ===== キャラクター型 ===== */
+const charaContent = {
+  type: 'character', variant: 'c1', catchAngle: '食感', fontTheme: 'pop',
+  catch: 'シャリッ! ジュワ〜ッ!', roughSeed: 48213,
+  characterFileId: 'X',
+  fields: {
+    商品名: '幸水梨',
+    吹き出し: ['みずみずしさたっぷり!', '採れたて新鮮!', 'シャリッと食感!', '旬のおいしさ!'],
+    生産者: '佐藤さん', 生産者のひとこと: '今年は雨が少なくて甘くなったよ', 価格: '480',
+    キャライラスト: 'data:image/png;base64,AAA',
+  },
+};
+const chara = (over, fieldsOver) => t.renderPop({
+  ...charaContent, ...over,
+  fields: { ...charaContent.fields, ...(fieldsOver || {}) },
+});
+
+test('renderPop(character): 商品名・吹き出し・価格が入力値のまま出力される【生命線】', () => {
+  const html = chara();
+  assert.ok(html.includes('幸水梨'));
+  assert.ok(html.includes('みずみずしさたっぷり!'));
+  assert.ok(html.includes('採れたて新鮮!'));
+  assert.ok(html.includes('旬のおいしさ!'));
+  assert.ok(html.includes('480'));
+  assert.ok(html.includes('シャリッ! ジュワ〜ッ!'), '副見出し(catch)が出ていない');
+});
+
+test('renderPop(character): ルートクラスに chara / variant / theme が乗る', () => {
+  const html = chara();
+  assert.ok(html.includes('pop chara c1'));
+  assert.ok(html.includes('theme-pop'));
+  assert.ok(chara({ variant: 'c3' }).includes('pop chara c3'));
+});
+
+test('renderPop(character): 不正な variant は c1 にフォールバック', () => {
+  assert.ok(chara({ variant: 'zzz' }).includes('pop chara c1'));
+  assert.ok(chara({ variant: undefined }).includes('pop chara c1'));
+  assert.ok(chara({ variant: 'e1' }).includes('pop chara c1'), '他種別の variant も弾く');
+});
+
+test('renderPop(character): 吹き出しを左右カラムへ交互に振り分ける', () => {
+  const counts = (n) => {
+    const list = Array.from({ length: n }, (_, i) => 'あまい' + i);
+    const html = chara({}, { 吹き出し: list });
+    const lineOf = (marker) => html.split('\n').find((l) => l.includes(marker)) || '';
+    const bubbles = (line) => (line.match(/class="b(?: long)?"/g) || []).length;
+    return [bubbles(lineOf('chara-side l')), bubbles(lineOf('chara-side r'))];
+  };
+  assert.deepStrictEqual(counts(4), [2, 2]);
+  assert.deepStrictEqual(counts(5), [3, 2]);
+  assert.deepStrictEqual(counts(6), [3, 3]);
+  assert.deepStrictEqual(counts(7), [4, 3]);
+  assert.deepStrictEqual(counts(8), [4, 4]);
+});
+
+test('renderPop(character): 0〜3件でも落ちず紙面が成立する（下限なし）', () => {
+  [0, 1, 2, 3].forEach((n) => {
+    const list = Array.from({ length: n }, (_, i) => 'あまい' + i);
+    const html = chara({}, { 吹き出し: list });
+    assert.ok(html.includes('pop chara'), n + '件で描画できていない');
+    assert.ok(html.includes('幸水梨'), n + '件で商品名が消えた');
+    assert.ok(!/undefined|NaN|null/.test(html), n + '件で不正値が出ている');
+  });
+});
+
+test('renderPop(character): 吹き出しが未定義・非配列でも落ちない', () => {
+  [undefined, null, 'あまい', 42].forEach((bad) => {
+    const html = chara({}, { 吹き出し: bad });
+    assert.ok(html.includes('pop chara'), JSON.stringify(bad) + ' で落ちた');
+    assert.ok(!/undefined|NaN/.test(html));
+  });
+});
+
+test('renderPop(character): 吹き出しの空要素は描かない', () => {
+  const html = chara({}, { 吹き出し: ['あまい!', '', '   ', '新鮮!'] });
+  assert.strictEqual((html.match(/class="b(?: long)?"/g) || []).length, 2);
+});
+
+test('renderPop(character): 13字以上の吹き出しに long クラスを付ける', () => {
+  const html = chara({}, { 吹き出し: ['みずみずしい', 'あ'.repeat(13)] });
+  assert.ok(html.includes('class="b long"'), 'long クラスがない');
+  assert.ok(html.includes('class="b"'), '短い方に long が付いている');
+});
+
+test('renderPop(character): キャラ画像はデータURIのみ許可・無ければ nofig', () => {
+  assert.ok(chara().includes('class="chara-fig"'));
+  const no = chara({}, { キャライラスト: '' });
+  assert.ok(no.includes('nofig'), 'キャラ無しで nofig クラスがない');
+  assert.ok(!no.includes('class="chara-fig"'));
+  const bad = chara({}, { キャライラスト: 'https://evil.example/x.png' });
+  assert.ok(bad.includes('nofig'), 'データURI以外を通している');
+  assert.ok(!bad.includes('evil.example'));
+  const js = chara({}, { キャライラスト: 'javascript:alert(1)' });
+  assert.ok(!js.includes('javascript:'));
+});
+
+test('renderPop(character): 価格が空なら price 要素ごと出さない', () => {
+  [null, undefined, '', '  '].forEach((p) => {
+    const html = chara({}, { 価格: p });
+    assert.ok(!html.includes('class="price'), '空価格で price が出ている: ' + JSON.stringify(p));
+    assert.ok(!html.includes('（税込）'));
+  });
+});
+
+test('renderPop(character): 生産者のひとことは「」付き吹き出しで出し、空なら出さない', () => {
+  const html = chara();
+  assert.ok(html.includes('今年は雨が少なくて甘くなったよ'));
+  assert.ok(html.includes('佐藤さん'));
+  assert.ok(html.includes('chara-quote'));
+  assert.ok(!chara({}, { 生産者のひとこと: '' }).includes('chara-quote'));
+});
+
+test('renderPop(character): ひとことの既存「」は二重にしない', () => {
+  const html = chara({}, { 生産者のひとこと: '「甘くなったよ」' });
+  assert.ok(html.includes('「甘くなったよ」'));
+  assert.ok(!html.includes('「「'));
+});
+
+test('renderPop(character): ひとことも価格も無ければ下段ごと出さない', () => {
+  const html = chara({}, { 生産者のひとこと: '', 価格: '' });
+  assert.ok(!html.includes('chara-foot'), '空の下段が出ている');
+});
+
+test('renderPop(character): HTMLエスケープ', () => {
+  const html = chara({}, {
+    商品名: '<script>x</script>', 吹き出し: ['<b>あ</b>'],
+    生産者: '<i>佐</i>', 生産者のひとこと: '<img>',
+  });
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!html.includes('<b>あ'));
+  assert.ok(!html.includes('<i>佐'));
+  assert.ok(html.includes('&lt;script&gt;'));
+  assert.ok(html.includes('&lt;b&gt;'));
+});
+
+test('renderPop(character): variant ごとに吹き出しの輪郭 shape が変わる', () => {
+  assert.ok(chara().includes('bsvg-cloud'), 'c1 は雲形');
+  assert.ok(chara({ variant: 'c2' }).includes('bsvg-rough'), 'c2 はギザギザ');
+  assert.ok(chara({ variant: 'c3' }).includes('bsvg-round'), 'c3 は角丸');
+});
+
+test('renderPop(character): 吹き出しごとに違う輪郭になる（全部同じ形にならない）', () => {
+  const html = chara();
+  const paths = [...html.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(paths.length >= 4, 'path が足りない: ' + paths.length);
+  assert.strictEqual(new Set(paths).size, paths.length, '同じ path が使い回されている');
+});
+
+test('renderPop(character): 同じ roughSeed なら同じ HTML（再印刷の再現性）', () => {
+  assert.strictEqual(chara(), chara());
+  assert.notStrictEqual(chara(), chara({ roughSeed: 999 }));
+});
+
+test('renderPop(character): roughSeed 未指定でも安定した HTML を返す', () => {
+  assert.strictEqual(chara({ roughSeed: undefined }), chara({ roughSeed: undefined }));
+  assert.ok(!/NaN/.test(chara({ roughSeed: undefined })));
+});
+
+test('renderPop(character): fontScale が --fs に乗る', () => {
+  assert.ok(chara({ fontScale: 1.2 }).includes('--fs:1.2'));
+  assert.ok(!chara({ fontScale: 1 }).includes('--fs'));
+});
+
+test('renderPop(character): 袋文字は同じ文字を3枚重ねる', () => {
+  const html = chara();
+  assert.strictEqual((html.match(/幸水梨/g) || []).length, 3, '3枚重ねになっていない');
+  assert.ok(html.includes('class="o1"') && html.includes('class="o2"') && html.includes('class="o3"'));
+});
+
+test('renderPop(character): catch が空でも副見出し要素を出さない', () => {
+  const html = chara({ catch: '' });
+  assert.ok(!html.includes('class="sub"'));
+  assert.ok(html.includes('幸水梨'), '商品名は出る');
+});
+
+test('renderPop: 未知の種別は従来どおり throw する', () => {
+  assert.throws(() => t.renderPop({ type: 'zzz', fields: {} }), /不明な POP 種別/);
+});

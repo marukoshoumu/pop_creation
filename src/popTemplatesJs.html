@@ -368,9 +368,79 @@ function renderExplain_(c) {
   ].join('\n');
 }
 
+/* ===== キャラクター型（A4） ===== */
+/* variant → 吹き出しの輪郭。c1=参考写真#1 相当 / c3=木の幹枠（参考写真#3 相当） */
+var CHARACTER_SHAPES = { c1: 'cloud', c2: 'rough', c3: 'round' };
+/* この文字数以上は縮小して収める（validation で19字以上は除外済み） */
+var BUBBLE_LONG_LEN = 13;
+/* 吹き出しごとに輪郭を変えるための seed オフセット（互いに素な奇数） */
+var BUBBLE_SEED_STEP = 977;
+
+/** キャラ画像。データURI以外は描かない（外部URL・javascript: の埋め込みを防ぐ） */
+function charaFigHtml_(f) {
+  var src = String(f.キャライラスト || '');
+  if (src.indexOf('data:image/') !== 0) return '';
+  return '<img class="chara-fig" src="' + escapeHtml(src) + '" alt="">';
+}
+
+/** 吹き出し1枚。輪郭 SVG を背面に敷き、文字は span で前面に置く */
+function bubbleBoxHtml_(text, shape, seed, i) {
+  var s = String(text);
+  return '<div class="b' + (s.length >= BUBBLE_LONG_LEN ? ' long' : '') + '">' +
+    bubbleSvg_(shape, seed + i * BUBBLE_SEED_STEP) + '<span>' + escapeHtml(s) + '</span></div>';
+}
+
+/**
+ * 3カラムグリッド（吹き出し左 / キャラ / 吹き出し右）。
+ * 偶数番を左・奇数番を右に振り、縦位置は CSS の space-around が配る。
+ * 件数が増えたぶんはキャラが縮んで吸収するので紙面外に溢れない（設計書 §4.1）。
+ */
+function renderCharacter_(c) {
+  var f = c.fields || {};
+  var v = CHARACTER_SHAPES[c.variant] ? c.variant : 'c1';
+  var shape = CHARACTER_SHAPES[v];
+  var seed = Math.abs(Math.floor(Number(c.roughSeed))) || 1;
+  var list = (Array.isArray(f.吹き出し) ? f.吹き出し : [])
+    .map(function (s) { return typeof s === 'string' ? s.trim() : ''; })
+    .filter(function (s) { return s !== ''; });
+  var fig = charaFigHtml_(f);
+  var L = [], R = [];
+  list.forEach(function (s, i) {
+    (i % 2 === 0 ? L : R).push(bubbleBoxHtml_(s, shape, seed, i));
+  });
+
+  var q = stripQuotes_(f.生産者のひとこと);
+  var who = f.生産者 ? escapeHtml(f.生産者) : '生産者';
+  var quote = q
+    ? '<div class="chara-quote">' + bubbleSvg_(shape, seed + 7919) +
+      '<span>「' + escapeHtml(q) + '」<i>— ' + who + 'より</i></span></div>'
+    : '';
+  var price = shelfPriceHtml_(f.価格);
+  var name = escapeHtml(f.商品名 || '');
+
+  return [
+    '<div class="pop chara ' + v + ' ' + themeClass_(c) + accentClass_(c) + frameClass_(c) +
+      (fig ? '' : ' nofig') + '"' + fsStyle_(c) + '>',
+    '<div class="chara-head">',
+    c.catch ? '  <div class="sub">' + nl2brHtml_(c.catch) + '</div>' : '',
+    // 袋文字: -webkit-text-stroke は1本しか引けないので同じ文字を3枚重ねる（設計書 §4.3）
+    '  <div class="main"><span class="o3">' + name + '</span>' +
+      '<span class="o2">' + name + '</span><span class="o1">' + name + '</span></div>',
+    '</div>',
+    '<div class="chara-body">',
+    '  <div class="chara-side l">' + L.join('') + '</div>',
+    '  <div class="chara-mid">' + fig + '</div>',
+    '  <div class="chara-side r">' + R.join('') + '</div>',
+    '</div>',
+    (quote || price) ? '<div class="chara-foot">' + quote + (price || '') + '</div>' : '',
+    '</div>',
+  ].filter(Boolean).join('\n');
+}
+
 function renderPop(content) {
   if (content.type === 'product') return renderProduct_(content);
   if (content.type === 'explain') return renderExplain_(content);
+  if (content.type === 'character') return renderCharacter_(content);
   throw new Error('不明な POP 種別: ' + content.type);
 }
 
