@@ -256,6 +256,88 @@
   .list li { display: flex; gap: 14px; align-items: baseline; font-size: calc(5.4cqw * var(--fs,1)); font-weight: 700; }
   .list .mark { color: var(--orange); flex-shrink: 0; }
   .list b { background: linear-gradient(transparent 55%,#ffe08a 55%); }
+
+  /* ===== キャラクター型（A4 210×297mm） ===== */
+  .pop.chara { width: 100%; aspect-ratio: 210 / 297; background: #fffdf7;
+    display: flex; flex-direction: column; padding: 3cqw; box-sizing: border-box;
+    position: relative; overflow: hidden; }
+
+  /* 見出し: 袋文字は同じ文字を3枚重ねる（-webkit-text-stroke は1本しか引けない） */
+  .chara-head { text-align: center; flex: 0 0 auto; }
+  .chara-head .sub { font-size: calc(4.6cqw * var(--fs,1)); color: var(--ink);
+    letter-spacing: .04em; margin-bottom: .6cqw; text-wrap: balance; }
+  /* 袋文字は太いフォントでないと「フチ」に見えない。参考写真の見出しは太い丸ゴシック */
+  .chara-head .main { display: grid; justify-content: center;
+    font-family: "Dela Gothic One", sans-serif;
+    font-size: calc(14cqw * var(--fs,1)); line-height: 1.06; }
+  .pop.chara.theme-pop .chara-head .main { font-family: "Mochiy Pop One", sans-serif; }
+  .chara-head .main > span { grid-area: 1 / 1; display: block; white-space: nowrap; }
+  /* 参考写真#1 の袋文字は「塗り＋太い白フチ＋細い黒の外縁」。stroke は中心線基準で
+     引かれるので、白を厚く・黒をそれより少しだけ太くすると細い外縁だけが残る */
+  .chara-head .main .o3 { -webkit-text-stroke: 2.2cqw #3d3226; paint-order: stroke fill; color: #3d3226; }
+  .chara-head .main .o2 { -webkit-text-stroke: 1.7cqw #fff; paint-order: stroke fill; color: #fff; }
+  .chara-head .main .o1 { color: var(--ac, #e8862b); }
+  .pop.chara.c3 .chara-head .main .o1 { color: var(--ac, #d8a12b); }
+
+  /* 本体: 吹き出し左 / キャラ / 吹き出し右。件数可変は space-around が吸収する */
+  /* overflow:hidden は紙面外へ溢れさせないための保証。ただし雲形の輪郭は箱から
+     約1.3cqw 外へ膨らむので、その分の余白を内側に取らないと左右端で切れる */
+  .chara-body { display: grid; grid-template-columns: 28cqw 1fr 28cqw; gap: 1.5cqw;
+    padding: 0 1.6cqw; flex: 1; min-height: 0; overflow: hidden; }
+  .chara-side { display: flex; flex-direction: column; justify-content: space-around;
+    gap: 1.5cqw; min-height: 0; }
+  .chara-mid { display: flex; align-items: center; justify-content: center; min-height: 0; }
+  /* キャラの縮小には下限を置く。ここで止まった先は吹き出し側がクリップされる（設計書 §4.1） */
+  .chara-fig { width: 100%; height: 100%; min-height: 52cqw; object-fit: contain; }
+  /* キャラ無し: 1fr 2列にすると吹き出しが幅46cqwの扁平になり中央に空白帯ができる。
+     幅を抑えて縦中央に寄せ、見出しを大きくしたレイアウトとして成立させる */
+  .pop.chara.nofig .chara-body { grid-template-columns: 38cqw 38cqw; justify-content: space-between; }
+  .pop.chara.nofig .chara-mid { display: none; }
+  .pop.chara.nofig .chara-side { justify-content: center; gap: 3.4cqw; }
+  /* キャラ分の面積が空くので吹き出しを一段大きくして紙面を埋める */
+  .pop.chara.nofig .chara-side .b { font-size: calc(4.4cqw * var(--fs,1)); }
+  .pop.chara.nofig .chara-side .b.long { font-size: calc(3.6cqw * var(--fs,1)); }
+  .pop.chara.nofig .chara-head .main { font-size: calc(19cqw * var(--fs,1)); }
+
+  /* 吹き出し: CSS の実線がベース。輪郭 SVG が乗ったらそちらを見せる */
+  .chara .b, .chara-quote { position: relative; display: flex; align-items: center;
+    justify-content: center; text-align: center;
+    border: .35cqw solid var(--ink); border-radius: 3cqw; background: #fff;
+    font-size: calc(3.6cqw * var(--fs,1)); line-height: 1.32; word-break: auto-phrase;
+    padding: 1.7cqw 2.4cqw; }
+  .chara .b.long { font-size: calc(3.0cqw * var(--fs,1)); }
+  /* 手書き揺らぎ: 交互に微傾斜。整列しすぎると生成物っぽく見える（2026-07-09 の方針と同じ） */
+  .chara-side .b:nth-child(odd) { transform: rotate(-1.1deg); }
+  .chara-side .b:nth-child(even) { transform: rotate(1.3deg); }
+  .chara-side.r .b:nth-child(odd) { transform: rotate(1.2deg); }
+  .chara-side.r .b:nth-child(even) { transform: rotate(-1deg); }
+  .chara .b > span, .chara-quote > span { position: relative; z-index: 1; }
+  /* 輪郭 SVG があるときは矩形の枠を消す */
+  .chara .b:has(.bsvg), .chara-quote:has(.bsvg) { border: 0; background: transparent; }
+  /* ギザギザは輪郭が内側に食い込むぶん余白を広げる。外へ張り出させると隣と重なる */
+  .chara .b:has(.bsvg-rough), .chara-quote:has(.bsvg-rough) { padding: 2.6cqw 4.4cqw; }
+  .chara .b:has(.bsvg-round), .chara-quote:has(.bsvg-round) { padding: 1.7cqw 3.2cqw; }
+  .bsvg { position: absolute; inset: -.6cqw; width: calc(100% + 1.2cqw); height: calc(100% + 1.2cqw);
+    z-index: 0; overflow: visible; }
+  .bsvg path { fill: #fff; stroke: var(--ink); stroke-width: .8; vector-effect: non-scaling-stroke; }
+  .pop.chara.c2 .bsvg path { stroke-width: 1.1; }
+
+  /* 下段: 生産者のひとこと＋価格 */
+  .chara-foot { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+    gap: 2cqw; margin-top: 1.5cqw; }
+  .chara-quote { flex: 1; text-align: left; justify-content: flex-start;
+    transform: rotate(-.6deg); font-size: calc(3.3cqw * var(--fs,1)); }
+  .chara-quote i { display: block; font-style: normal; font-size: .82em; color: #6d6355; margin-top: .4cqw; }
+  .pop.chara .price { flex: 0 0 auto; }
+
+  /* c3: 木の幹風の縦枠（参考写真#3 相当） */
+  .pop.chara.c3 { padding-left: 9cqw; padding-right: 9cqw; }
+  .pop.chara.c3::before, .pop.chara.c3::after { content: ''; position: absolute; top: 0; bottom: 0;
+    width: 6.5cqw; z-index: 0; pointer-events: none;
+    background: repeating-linear-gradient(172deg, #8b5a2b 0 1.1cqw, #6f4520 1.1cqw 2.3cqw); opacity: .9; }
+  .pop.chara.c3::before { left: 0; }
+  .pop.chara.c3::after { right: 0; }
+  .pop.chara.c3 > * { position: relative; z-index: 1; }
 </style>
 <style>
 /* ===== 印刷（mm 固定） ===== */
@@ -264,7 +346,7 @@
   #print-area, #print-area * { visibility: visible; }
   #print-area { position: absolute; left: 0; top: 0; margin: 0; }
   #print-area .pop.shelf { width: 180mm; height: 70mm; margin: 40mm auto 0; box-shadow: none; transform: none; }
-  #print-area .pop.a4 { width: 210mm; height: 297mm; margin: 0; box-shadow: none; }
+  #print-area .pop.a4, #print-area .pop.chara { width: 210mm; height: 297mm; margin: 0; box-shadow: none; }
 }
 @page { size: A4 portrait; margin: 0; }
 </style>
