@@ -89,6 +89,28 @@ function api_saveProducer(req) {
   return saveProducer({ 名前: name, タッチ: req.タッチ, mimeType: req.mimeType, base64: req.base64 });
 }
 
+/* ===== キャラマスタ（擬人化キャラ） ===== */
+
+function api_listCharacters() {
+  return listCharacters();
+}
+
+function api_generateCharacter(req) {
+  var name = String((req && req.名前) || '').trim();
+  if (!name) throw new Error('キャラにする商品名を入れてください。');
+  return generateCharacter(name, req.画風, String((req && req.雰囲気) || '').trim());
+}
+
+function api_saveCharacter(req) {
+  var name = String((req && req.名前) || '').trim();
+  if (!name) throw new Error('キャラの名前を入れてください。');
+  if (!req.base64) throw new Error('保存するイラストがありません。');
+  return saveCharacter({
+    名前: name, 画風: req.画風, 雰囲気: String(req.雰囲気 || '').trim(),
+    mimeType: req.mimeType, base64: req.base64,
+  });
+}
+
 /** POP描画用にイラストを base64 で返す */
 function api_getPortrait(fileId) {
   if (!fileId) throw new Error('イラストが指定されていません。');

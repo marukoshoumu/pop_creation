@@ -59,7 +59,8 @@ function extractContent(input, popType) {
     Logger.log('設定取得スキップ（プロンプト追加指示なしで続行）: ' + e.message);
   }
   var prompt = buildExtractPrompt(popType, extra);
-  var schema = popType === 'product' ? EXTRACT_SCHEMA_PRODUCT : EXTRACT_SCHEMA_EXPLAIN;
+  var schema = popType === 'product' ? EXTRACT_SCHEMA_PRODUCT
+    : popType === 'character' ? EXTRACT_SCHEMA_CHARACTER : EXTRACT_SCHEMA_EXPLAIN;
   var reqOpts = { prompt: prompt, schema: schema };
   if (input.audio) {
     reqOpts.audio = input.audio;
@@ -67,7 +68,9 @@ function extractContent(input, popType) {
     reqOpts.prompt = prompt + '\n\nインタビュー内容:\n' + input.text;
   }
   var obj = callGemini_(buildGeminiRequest(reqOpts));
-  return popType === 'product' ? validateProductFields(obj) : validateExplainFields(obj);
+  if (popType === 'product') return validateProductFields(obj);
+  if (popType === 'character') return validateCharacterFields(obj);
+  return validateExplainFields(obj);
 }
 
 function generateCatches(fields, popType, avoid) {
@@ -135,6 +138,56 @@ function generatePortrait(photo, touch) {
   throw lastErr;
 }
 
+/* ===== 商品名→擬人化キャラのイラスト（キャラマスタ登録時のみ呼ばれる） ===== */
+
+/**
+ * 商品名から擬人化キャラを1体生成する。写真は使わずテキストのみを入力にする。
+ * 戻り値: { mimeType, base64 }（PNG想定）
+ */
+function generateCharacter(name, touch, mood) {
+  var c = getConfig_();
+  var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + c.imageModel +
+    ':generateContent?key=' + c.apiKey;
+  var payload = {
+    contents: [{ parts: [{ text: buildCharacterPrompt(name, touch, mood) }] }],
+  };
+  var options = {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true,
+  };
+  var lastErr;
+  for (var attempt = 0; attempt < 2; attempt++) {  // 自動リトライ 1 回
+    try {
+      var res = UrlFetchApp.fetch(url, options);
+      var code = res.getResponseCode();
+      if (code === 429) {
+        var quotaErr = new Error('AIの利用枠が一時的に上限です。時間をおいてお試しください。');
+        quotaErr.noRetry = true;
+        throw quotaErr;
+      }
+      if (code !== 200) {
+        Logger.log('Gemini image error ' + code + ': ' + res.getContentText());
+        throw new Error('イラスト生成に失敗しました（コード ' + code + '）。もう一度お試しください。');
+      }
+      var json = JSON.parse(res.getContentText());
+      var parts = (((json.candidates || [])[0] || {}).content || {}).parts || [];
+      for (var i = 0; i < parts.length; i++) {
+        var d = parts[i].inlineData;
+        if (d && d.data && String(d.mimeType || '').indexOf('image/') === 0) {
+          return { mimeType: d.mimeType, base64: d.data };
+        }
+      }
+      throw new Error('AIがイラストを返しませんでした。商品名や雰囲気を変えてお試しください。');
+    } catch (e) {
+      lastErr = e;
+      if (e.noRetry) throw e;
+    }
+  }
+  throw lastErr;
+}
+
 /** GAS エディタから手動実行するスモークテスト */
 function smokeGemini() {
   var r = extractContent({
@@ -151,4 +204,24 @@ function smokePortrait() {
   var r = generatePortrait(
     { mimeType: blob.getContentType(), base64: Utilities.base64Encode(blob.getBytes()) }, 'suisai');
   Logger.log('portrait: ' + r.mimeType + ' / 約' + Math.round(r.base64.length * 3 / 4 / 1024) + 'KB');
+}
+
+/**
+ * キャラ生成のスモークテスト（GASエディタから手動実行）。設計書 §6.1。
+ * 確認するのは2点: ①出力画像の実サイズ（§6 の解像度判定の根拠）②キャラ個性が出るか。
+ * 画像は Drive に保存してログのURLから開く。確認後は消してよい。
+ */
+function smokeCharacter() {
+  ['梨', 'とうもろこし'].forEach(function (name) {
+    [['marker', ''], ['marker', name === 'とうもろこし' ? '燕尾服を着た紳士' : '元気な女の子']]
+      .forEach(function (pair) {
+        var r = generateCharacter(name, pair[0], pair[1]);
+        var blob = Utilities.newBlob(Utilities.base64Decode(r.base64), r.mimeType,
+          'smoke-' + name + (pair[1] ? '-mood' : '') + '.png');
+        var file = DriveApp.getFolderById(getConfig_().driveFolderId).createFile(blob);
+        Logger.log(name + ' / 雰囲気=' + (pair[1] || 'なし') + ': ' + r.mimeType +
+          ' / 約' + Math.round(r.base64.length * 3 / 4 / 1024) + 'KB / ' + file.getUrl());
+      });
+  });
+  Logger.log('※ Drive で画像を開き、幅×高さのピクセル数を確認して設計書 §6 の表を更新すること');
 }

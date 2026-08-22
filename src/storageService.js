@@ -138,6 +138,74 @@ function saveProducer(rec) {
   }
 }
 
+/* ===== キャラマスタ（擬人化キャラの使い回し） =====
+ * 生産者マスタと同型だが、旧イラストをゴミ箱に入れない点が異なる。
+ * キャラは複数商品・複数POPで使い回すため、作り直しで過去POPの再印刷が
+ * 壊れないよう旧ファイルを残す（設計書 §5.4）。
+ */
+var CHARACTERS_SHEET = 'キャラマスタ';
+var CHARACTERS_HEADERS = ['ID', '名前', 'イラストFileID', '画風', '雰囲気', '作成日時'];
+
+function ensureCharactersSheet_() {
+  var ss = getSpreadsheet_();
+  var s = ss.getSheetByName(CHARACTERS_SHEET);
+  if (!s) {
+    s = ss.insertSheet(CHARACTERS_SHEET);
+    s.getRange(1, 1, 1, CHARACTERS_HEADERS.length).setValues([CHARACTERS_HEADERS]);
+  }
+  return s;
+}
+
+function listCharacters() {
+  var s = ensureCharactersSheet_();
+  var last = s.getLastRow();
+  if (last <= 1) return [];
+  return s.getRange(2, 1, last - 1, CHARACTERS_HEADERS.length).getValues()
+    .map(function (r) {
+      return {
+        ID: String(r[0]), 名前: String(r[1]), イラストFileID: String(r[2]),
+        画風: String(r[3]), 雰囲気: String(r[4]),
+      };
+    })
+    .filter(function (c) { return c.名前 && c.イラストFileID; });
+}
+
+/**
+ * イラストPNGを Drive に保存してマスタ行を追加。同名は行を上書きするが、
+ * 旧イラストは削除しない（過去POPの再印刷を守る。生産者マスタとの違い）。
+ */
+function saveCharacter(rec) {
+  var folder = DriveApp.getFolderById(getConfig_().driveFolderId);
+  var bytes = Utilities.base64Decode(rec.base64);
+  var blob = Utilities.newBlob(bytes, rec.mimeType || 'image/png',
+    'character-' + rec.名前 + '-' + Date.now() + '.png');
+  var fileId = folder.createFile(blob).getId();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var s = ensureCharactersSheet_();
+    var last = s.getLastRow();
+    if (last > 1) {
+      var rows = s.getRange(2, 1, last - 1, CHARACTERS_HEADERS.length).getValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (String(rows[i][1]) === rec.名前) {  // 同名は上書き（旧ファイルは残す）
+          s.getRange(i + 2, 3, 1, 4)
+            .setValues([[fileId, rec.画風 || 'marker', rec.雰囲気 || '', new Date()]]);
+          return { ID: String(rows[i][0]), イラストFileID: fileId };
+        }
+      }
+    }
+    var id = 'CHR-' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyyMMddHHmmss');
+    s.appendRow([id, rec.名前, fileId, rec.画風 || 'marker', rec.雰囲気 || '', new Date()]);
+    return { ID: id, イラストFileID: fileId };
+  } catch (e) {
+    try { DriveApp.getFileById(fileId).setTrashed(true); } catch (e2) { Logger.log('孤児イラスト削除失敗: ' + e2.message); }
+    throw e;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /** イラストを base64 で返す（POP描画用）。アプリのDriveフォルダ内のファイルのみ許可 */
 function getPortraitData(fileId) {
   var file = DriveApp.getFileById(fileId);
