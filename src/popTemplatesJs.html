@@ -376,6 +376,23 @@ var BUBBLE_LONG_LEN = 13;
 /* 吹き出しごとに輪郭を変えるための seed オフセット（互いに素な奇数） */
 var BUBBLE_SEED_STEP = 977;
 
+/**
+ * 袋文字の見出しサイズ。nowrap なので字数が多いと横にはみ出す
+ * （2026-07-09 に商品型の .name.long で踏んだのと同じ罠）。
+ * 字数から上限を計算して 86cqw に収める（残りは袋文字のフチの逃げ）。
+ */
+var CHARA_MAIN_CQW = 14;        // 字数が少ないときの基準サイズ
+var CHARA_MAIN_CQW_NOFIG = 19;  // キャラ無しは中央まで広げる
+var CHARA_MAIN_FIT_CQW = 86;
+
+function charaMainStyle_(name, hasFig) {
+  var n = Math.max(1, String(name || '').length);
+  var cap = hasFig ? CHARA_MAIN_CQW : CHARA_MAIN_CQW_NOFIG;
+  var size = Math.min(cap, CHARA_MAIN_FIT_CQW / n);
+  // 切り上げると 字数×サイズ が上限を超えるので必ず切り捨てる
+  return ' style="font-size:calc(' + (Math.floor(size * 10) / 10) + 'cqw * var(--fs,1))"';
+}
+
 /** キャラ画像。データURI以外は描かない（外部URL・javascript: の埋め込みを防ぐ） */
 function charaFigHtml_(f) {
   var src = String(f.キャライラスト || '');
@@ -420,11 +437,11 @@ function renderCharacter_(c) {
 
   return [
     '<div class="pop chara ' + v + ' ' + themeClass_(c) + accentClass_(c) + frameClass_(c) +
-      (fig ? '' : ' nofig') + '"' + fsStyle_(c) + '>',
+      (fig ? '' : ' nofig') + (list.length ? '' : ' nobubbles') + '"' + fsStyle_(c) + '>',
     '<div class="chara-head">',
     c.catch ? '  <div class="sub">' + nl2brHtml_(c.catch) + '</div>' : '',
     // 袋文字: -webkit-text-stroke は1本しか引けないので同じ文字を3枚重ねる（設計書 §4.3）
-    '  <div class="main"><span class="o3">' + name + '</span>' +
+    '  <div class="main"' + charaMainStyle_(f.商品名, !!fig) + '><span class="o3">' + name + '</span>' +
       '<span class="o2">' + name + '</span><span class="o1">' + name + '</span></div>',
     '</div>',
     '<div class="chara-body">',

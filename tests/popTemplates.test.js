@@ -511,9 +511,11 @@ test('renderPop(character): roughSeed 未指定でも安定した HTML を返す
   assert.ok(!/NaN/.test(chara({ roughSeed: undefined })));
 });
 
-test('renderPop(character): fontScale が --fs に乗る', () => {
-  assert.ok(chara({ fontScale: 1.2 }).includes('--fs:1.2'));
-  assert.ok(!chara({ fontScale: 1 }).includes('--fs'));
+test('renderPop(character): fontScale がルート要素の --fs に乗る', () => {
+  // 見出しのインライン style は常に var(--fs,1) を参照するので、ルート要素の行だけを見る
+  const rootLine = (c) => t.renderPop({ ...charaContent, ...c }).split('\n')[0];
+  assert.ok(rootLine({ fontScale: 1.2 }).includes('--fs:1.2'));
+  assert.ok(!rootLine({ fontScale: 1 }).includes('--fs'), '倍率1で --fs を出している');
 });
 
 test('renderPop(character): 袋文字は同じ文字を3枚重ねる', () => {
@@ -530,4 +532,37 @@ test('renderPop(character): catch が空でも副見出し要素を出さない'
 
 test('renderPop: 未知の種別は従来どおり throw する', () => {
   assert.throws(() => t.renderPop({ type: 'zzz', fields: {} }), /不明な POP 種別/);
+});
+
+test('renderPop(character): 袋文字は字数に応じて縮む（nowrap の横はみ出し防止）', () => {
+  // 短い名前は基準サイズ 14cqw のまま
+  assert.ok(chara({}, { 商品名: '梨' }).includes('font-size:calc(14cqw'));
+  assert.ok(chara({}, { 商品名: '幸水梨' }).includes('font-size:calc(14cqw'));
+  // 8文字なら 86/8 = 10.75 → 切り捨てて 10.7cqw（切り上げると 86cqw を超える）
+  assert.ok(chara({}, { 商品名: 'ホワイトアスパラ' }).includes('font-size:calc(10.7cqw'));
+  // どの字数でも 字数×サイズ が 86cqw を超えない
+  [1, 3, 6, 8, 12, 20].forEach((n) => {
+    const name = 'あ'.repeat(n);
+    const m = chara({}, { 商品名: name }).match(/font-size:calc\(([\d.]+)cqw/);
+    assert.ok(m, n + '文字でサイズが出ていない');
+    assert.ok(Number(m[1]) * n <= 86.1, n + '文字で 86cqw を超える: ' + m[1]);
+  });
+});
+
+test('renderPop(character): キャラ無しは見出しを中央まで広げる', () => {
+  const withFig = chara({}, { 商品名: '梨' }).match(/font-size:calc\(([\d.]+)cqw/)[1];
+  const noFig = chara({}, { 商品名: '梨', キャライラスト: '' }).match(/font-size:calc\(([\d.]+)cqw/)[1];
+  assert.ok(Number(noFig) > Number(withFig), 'キャラ無しで見出しが大きくなっていない');
+  // キャラ無しでもはみ出さない
+  const m = chara({}, { 商品名: 'とうもろこし', キャライラスト: '' }).match(/font-size:calc\(([\d.]+)cqw/)[1];
+  assert.ok(Number(m) * 6 <= 86.1, 'キャラ無し6文字で 86cqw を超える: ' + m);
+});
+
+test('renderPop(character): 吹き出し0件は nobubbles クラスで中央を全幅にする', () => {
+  const none = chara({}, { 吹き出し: [] });
+  assert.ok(none.includes('nobubbles'), '0件で nobubbles が付いていない');
+  const some = chara({}, { 吹き出し: ['あまい!'] });
+  assert.ok(!some.includes('nobubbles'), '1件以上で nobubbles が付いている');
+  // 空文字だけの配列も0件扱い
+  assert.ok(chara({}, { 吹き出し: ['', '  '] }).includes('nobubbles'));
 });
