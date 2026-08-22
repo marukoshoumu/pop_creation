@@ -14,8 +14,11 @@ var CUTOUT_WHITE_MIN = 235;
 /* 白フチの太さ（画像短辺に対する比率） */
 var CUTOUT_OUTLINE_RATIO = 0.035;
 
-/** img: ImageData 互換 {data: Uint8ClampedArray(RGBA), width, height}。破壊的に書き換えて返す */
-function cutoutWhiteBackground(img) {
+/**
+ * img: ImageData 互換 {data: Uint8ClampedArray(RGBA), width, height}。破壊的に書き換えて返す
+ * opts.outline: false で白フチを付けない（擬人化キャラは黒い輪郭線があるため不要）。未指定は付ける
+ */
+function cutoutWhiteBackground(img, opts) {
   var w = img.width, h = img.height, d = img.data;
   var visited = new Uint8Array(w * h);
   var stack = [];
@@ -36,7 +39,7 @@ function cutoutWhiteBackground(img) {
     var cx = i % w, cy = (i - cx) / w;
     push(cx + 1, cy); push(cx - 1, cy); push(cx, cy + 1); push(cx, cy - 1);
   }
-  addStickerOutline_(img);
+  if (!opts || opts.outline !== false) addStickerOutline_(img);
   return img;
 }
 

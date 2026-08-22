@@ -71,3 +71,28 @@ test('cutoutWhiteBackground: 全面が人物（消える背景なし）ならフ
   for (let i = 0; i < 9; i++) assert.strictEqual(data[i * 4 + 3], 255);
   assert.strictEqual(data[0], 120, '色が変わった');
 });
+
+test('cutoutWhiteBackground: opts.outline=false なら白フチを付けない（キャラ用）', () => {
+  const img = img3x3([[W, W, W], [W, B, W], [W, B, W]]);
+  cutoutWhiteBackground(img, { outline: false });
+  const alpha = (x, y) => img.data[(y * 3 + x) * 4 + 3];
+  assert.strictEqual(alpha(1, 0), 0, '人物直上が白フチで埋まっている');
+  assert.strictEqual(alpha(0, 0), 0, '角の白が透明になっていない');
+  assert.strictEqual(alpha(1, 1), 255, '人物が消えた');
+  assert.strictEqual(alpha(1, 2), 255, '下辺の人物が消えた');
+});
+
+test('cutoutWhiteBackground: opts 未指定 / outline=true は現行どおり白フチあり（回帰防止）', () => {
+  [undefined, {}, { outline: true }].forEach((opts) => {
+    const img = img3x3([[W, W, W], [W, B, W], [W, B, W]]);
+    cutoutWhiteBackground(img, opts);
+    assert.deepStrictEqual([...img.data.subarray(1 * 4, 1 * 4 + 4)], [255, 255, 255, 255],
+      '白フチが消えている: ' + JSON.stringify(opts));
+  });
+});
+
+test('cutoutWhiteBackground: outline=false でも人物内部の白は消えない', () => {
+  const img = img3x3([[B, B, B], [B, W, B], [B, B, B]]);
+  cutoutWhiteBackground(img, { outline: false });
+  assert.strictEqual(img.data[(1 * 3 + 1) * 4 + 3], 255, '内部の白が透明化された');
+});
