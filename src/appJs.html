@@ -55,7 +55,7 @@ var RENDERABLE_TYPES = { product: 1, explain: 1, character: 1 };
 var portraitCache_ = {};  // イラストFileID -> データURI（似顔絵・キャラ共用）
 
 /** データURIの白背景を透過に切り抜いた PNG データURIを返す（失敗時は元のURIのまま続行） */
-function cutoutPortraitUri_(uri) {
+function cutoutUri_(uri, opts) {
   return new Promise(function (resolve) {
     var img = new Image();
     img.onload = function () {
@@ -65,7 +65,7 @@ function cutoutPortraitUri_(uri) {
         var ctx = cv.getContext('2d');
         ctx.drawImage(img, 0, 0);
         var data = ctx.getImageData(0, 0, cv.width, cv.height);
-        cutoutWhiteBackground(data);
+        cutoutWhiteBackground(data, opts);
         ctx.putImageData(data, 0, 0);
         resolve(cv.toDataURL('image/png'));
       } catch (e) { resolve(uri); }
@@ -75,15 +75,34 @@ function cutoutPortraitUri_(uri) {
   });
 }
 
-function fetchPortrait_(fileId) {
+/** 似顔絵: 淡い水彩が紙に溶けないよう白フチを付ける（従来どおり） */
+function cutoutPortraitUri_(uri) { return cutoutUri_(uri); }
+/** キャラ: はっきりした黒い輪郭線があるので白フチは付けない（設計書 §5.5） */
+function cutoutCharacterUri_(uri) { return cutoutUri_(uri, { outline: false }); }
+
+/**
+ * Drive のイラストを取得してデータURIで返す。取得APIとキャッシュは似顔絵・キャラ共通だが、
+ * 白フチの有無は用途で変わるので kind で切り替える（'character' はフチ無し。設計書 §5.5）。
+ * これを分けないと、登録直後のプレビューとマスタから取り直した後で見た目が変わってしまう。
+ */
+function fetchImage_(fileId, kind) {
   if (!fileId) return Promise.resolve(null);
   if (portraitCache_[fileId]) return Promise.resolve(portraitCache_[fileId]);
   return runServer('api_getPortrait', fileId).then(function (r) {
-    return cutoutPortraitUri_('data:' + r.mimeType + ';base64,' + r.base64);
+    var uri = 'data:' + r.mimeType + ';base64,' + r.base64;
+    return kind === 'character' ? cutoutCharacterUri_(uri) : cutoutPortraitUri_(uri);
   }).then(function (uri) {
     portraitCache_[fileId] = uri;
     return uri;
   }).catch(function () { return null; });  // 取得失敗はイラスト無しで続行
+}
+
+function fetchPortrait_(fileId) { return fetchImage_(fileId, 'portrait'); }
+function fetchCharacter_(fileId) { return fetchImage_(fileId, 'character'); }
+
+/** pendingImages_ の要素をまとめて取得する */
+function fetchPending_(pending) {
+  return Promise.all(pending.map(function (x) { return fetchImage_(x.id, x.kind); }));
 }
 
 /**
@@ -106,11 +125,13 @@ function withPortrait_(content) {
   return c;
 }
 
-/** content が参照する未取得のイラストFileID（似顔絵・キャラ両方） */
-function pendingImageIds_(content) {
+/** content が参照する未取得のイラスト。kind で白フチの有無が変わるので種類も返す */
+function pendingImages_(content) {
   if (!content) return [];
-  return [content.producerFileId, content.characterFileId]
-    .filter(function (id) { return id && !portraitCache_[id]; });
+  return [
+    { id: content.producerFileId, kind: 'portrait' },
+    { id: content.characterFileId, kind: 'character' },
+  ].filter(function (x) { return x.id && !portraitCache_[x.id]; });
 }
 
 /* ===== 画面1: ホーム ===== */
@@ -146,12 +167,12 @@ function loadHome() {
     var need = {};
     list.forEach(function (p) {
       try {
-        pendingImageIds_(JSON.parse(p.内容JSON)).forEach(function (id) { need[id] = 1; });
+        pendingImages_(JSON.parse(p.内容JSON)).forEach(function (x) { need[x.id] = x.kind; });
       } catch (e) { /* 壊れた行は無視 */ }
     });
-    var missing = Object.keys(need);
+    var missing = Object.keys(need).map(function (id) { return { id: id, kind: need[id] }; });
     if (missing.length) {
-      Promise.all(missing.map(fetchPortrait_)).then(function (r) {
+      fetchPending_(missing).then(function (r) {
         if (r.some(Boolean)) draw();
       });
     }
@@ -225,13 +246,17 @@ document.getElementById('btn-new').addEventListener('click', function () {
 var AUDIO_MAX_BYTES = 15 * 1024 * 1024;
 var AUDIO_TYPES = { m4a: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav', aac: 'audio/aac', ogg: 'audio/ogg', flac: 'audio/flac' };
 
+var POP_TYPES = ['product', 'explain', 'character'];
+
 function setPopType(t) {
   state.popType = t;
-  document.getElementById('choice-product').classList.toggle('on', t === 'product');
-  document.getElementById('choice-explain').classList.toggle('on', t === 'explain');
+  POP_TYPES.forEach(function (k) {
+    document.getElementById('choice-' + k).classList.toggle('on', t === k);
+  });
 }
-document.getElementById('choice-product').addEventListener('click', function () { setPopType('product'); });
-document.getElementById('choice-explain').addEventListener('click', function () { setPopType('explain'); });
+POP_TYPES.forEach(function (k) {
+  document.getElementById('choice-' + k).addEventListener('click', function () { setPopType(k); });
+});
 document.getElementById('input-back').addEventListener('click', loadHome);
 
 document.getElementById('audio-drop').addEventListener('click', function () {
@@ -279,12 +304,21 @@ function processInput() {
 }
 document.getElementById('btn-process').addEventListener('click', processInput);
 
+/** 種別ごとの空フィールド。AI全滅時の手入力経路と、抽出結果が無いときの土台 */
+function emptyFields_(popType) {
+  if (popType === 'product') {
+    return { 商品名: '', 補足: '', 価格: '', 容量: '', 生産者: '', 生産者のひとこと: '', アピールポイント: [] };
+  }
+  if (popType === 'character') {
+    return { 商品名: '', 吹き出し: [], 生産者: '', 生産者のひとこと: '', 価格: '' };
+  }
+  return { フック: '', 主題: '', 生産者: '', 生産者のひとこと: '', 説明文: '', 箇条書き: [], 比較データ: [] };
+}
+
 /** AIを使わず、空フォームから手入力で確認画面へ進む（spec: AI全滅時の迂回路） */
 function startManualEntry() {
   state.inputText = document.getElementById('input-text').value.trim();
-  state.fields = state.popType === 'product'
-    ? { 商品名: '', 補足: '', 価格: '', 容量: '', 生産者: '', 生産者のひとこと: '', アピールポイント: [] }
-    : { フック: '', 主題: '', 生産者: '', 生産者のひとこと: '', 説明文: '', 箇条書き: [], 比較データ: [] };
+  state.fields = emptyFields_(state.popType);
   state.missing = [];
   renderConfirm();
   showScreen('confirm');
@@ -315,6 +349,16 @@ function renderConfirm() {
       fieldRow_('生産者のひとこと', '生産者のひとこと（本人の言葉のまま。「」内に印刷）', f.生産者のひとこと || '',
         { hint: '例: 今年は雪が多くて、そのぶん甘くなったよ。空欄なら印刷されません。' }) +
       fieldRow_('アピールポイント', 'アピールポイント（1行1つ）', f.アピールポイント.join('\n'), { textarea: true });
+  } else if (state.popType === 'character') {
+    html = fieldRow_('商品名', '商品名（袋文字の大見出しになります）', f.商品名) +
+      fieldRow_('吹き出し', '吹き出し（1行1つ・4〜8個。各8〜14文字）', (f.吹き出し || []).join('\n'),
+        { textarea: true,
+          hint: '例: みずみずしさたっぷり! ／ 採れたて新鮮! ／ 19文字以上の行は印刷されません。' }) +
+      fieldRow_('生産者', '生産者（人名。例: 佐藤さん）', f.生産者 || '') +
+      fieldRow_('生産者のひとこと', '生産者のひとこと（本人の言葉のまま。吹き出しで印刷）', f.生産者のひとこと || '',
+        { hint: '空欄なら吹き出しは印刷されません。' }) +
+      fieldRow_('価格', '価格（税込・空欄なら印刷されません）', f.価格 || '',
+        { hint: '※ 入力どおりに印刷されます。空欄なら価格エリアごと印刷されません。' });
   } else {
     html = fieldRow_('フック', 'フック（興味を引く一言）', f.フック) +
       fieldRow_('主題', '主題', f.主題) +
@@ -330,7 +374,15 @@ function renderConfirm() {
   document.getElementById('confirm-form').innerHTML = html;
   document.getElementById('missing-note').textContent =
     state.missing.length ? '（聞き取れなかった項目: ' + state.missing.join('・') + '）' : '';
-  syncPortraitUI_();
+  // 似顔絵（商品型・説明型）とキャラ（キャラクター型）は排他。
+  // 各 sync 関数は成功時に自分の field を表示するので、相手側だけ明示的に隠す
+  if (state.popType === 'character') {
+    document.getElementById('portrait-field').hidden = true;
+    syncCharacterUI_();
+  } else {
+    document.getElementById('character-field').hidden = true;
+    syncPortraitUI_();
+  }
 }
 
 /* ===== 確認画面: 顔イラスト選択・登録 ===== */
@@ -456,6 +508,127 @@ document.getElementById('pm-save').addEventListener('click', function () {
     .catch(function (e) { hideLoading(); showError(e.message); });
 });
 
+/* ===== 確認画面: キャラクター選択・登録 ===== */
+var characters_ = null;   // マスタ一覧のキャッシュ（登録時に無効化）
+
+function loadCharacters_() {
+  if (characters_) return Promise.resolve(characters_);
+  return runServer('api_listCharacters').then(function (list) { characters_ = list; return list; });
+}
+
+/**
+ * 商品名からキャラを自動サジェストする。完全一致 → 前方一致の順。
+ * 複数ヒットしたときは自動で選ばない（外したときに黙って別のキャラが載る方が害が大きい）。
+ */
+function suggestCharacter_(list, name) {
+  if (!name) return '';
+  var exact = list.filter(function (c) { return c.名前 === name; });
+  if (exact.length === 1) return exact[0].イラストFileID;
+  var prefix = list.filter(function (c) { return c.名前 && name.indexOf(c.名前) === 0; });
+  return prefix.length === 1 ? prefix[0].イラストFileID : '';
+}
+
+function syncCharacterUI_() {
+  var field = document.getElementById('character-field');
+  loadCharacters_().then(function (list) {
+    field.hidden = false;
+    var sel = document.getElementById('character-select');
+    sel.innerHTML = '<option value="">なし（商品名を大きく印刷）</option>' + list.map(function (c) {
+      return '<option value="' + escapeHtml(c.イラストFileID) + '">' + escapeHtml(c.名前) + '</option>';
+    }).join('');
+    if (!state.characterFileId) {
+      var nameEl = document.querySelector('[data-field="商品名"]');
+      state.characterFileId = suggestCharacter_(list, nameEl ? nameEl.value.trim() : '');
+    }
+    sel.value = state.characterFileId || '';
+    if (sel.value !== (state.characterFileId || '')) { state.characterFileId = ''; sel.value = ''; }  // マスタから消えたID
+    updateCharacterThumb_();
+  }).catch(function () { field.hidden = true; });  // マスタ取得失敗時は行ごと隠して続行
+}
+
+function updateCharacterThumb_() {
+  var img = document.getElementById('character-preview');
+  if (!state.characterFileId) { img.hidden = true; return; }
+  fetchCharacter_(state.characterFileId).then(function (uri) {
+    if (uri && state.characterFileId) { img.src = uri; img.hidden = false; } else { img.hidden = true; }
+  });
+}
+
+document.getElementById('character-select').addEventListener('change', function () {
+  state.characterFileId = this.value;
+  updateCharacterThumb_();
+});
+
+/* 登録モーダル */
+var cmTouch_ = 'marker';
+var cmResult_ = null;  // 生成イラスト {mimeType, base64}
+
+document.getElementById('btn-character-new').addEventListener('click', function () {
+  cmResult_ = null;
+  var nameEl = document.querySelector('[data-field="商品名"]');
+  document.getElementById('cm-name').value = nameEl ? nameEl.value.trim() : '';
+  document.getElementById('cm-mood').value = '';
+  document.getElementById('cm-preview').hidden = true;
+  document.getElementById('cm-save').disabled = true;
+  document.getElementById('character-modal').hidden = false;
+});
+document.getElementById('cm-cancel').addEventListener('click', function () {
+  document.getElementById('character-modal').hidden = true;
+});
+document.querySelectorAll('.cm-touch').forEach(function (b) {
+  b.addEventListener('click', function () {
+    cmTouch_ = b.getAttribute('data-touch');
+    document.querySelectorAll('.cm-touch').forEach(function (x) { x.classList.toggle('on', x === b); });
+  });
+});
+
+document.getElementById('cm-generate').addEventListener('click', function () {
+  var name = document.getElementById('cm-name').value.trim();
+  if (!name) { showError('キャラにする商品名を入れてください。'); return; }
+  showLoading('キャラクターを描いています…（30秒ほどかかることがあります）');
+  runServer('api_generateCharacter',
+    { 名前: name, 画風: cmTouch_, 雰囲気: document.getElementById('cm-mood').value.trim() })
+    .then(function (r) {
+      cmResult_ = r;
+      // プレビューも切り抜き後を表示（POP に載る仕上がりと揃える）
+      return cutoutCharacterUri_('data:' + r.mimeType + ';base64,' + r.base64);
+    })
+    .then(function (uri) {
+      hideLoading();
+      var img = document.getElementById('cm-preview');
+      img.src = uri;
+      img.hidden = false;
+      document.getElementById('cm-save').disabled = false;
+    })
+    .catch(function (e) {
+      hideLoading();
+      // spec: AIが壊れても紙は出る。キャラ無しでも作れることを伝える
+      showError(e.message + '（キャラなしでも、商品名を大きく印刷したPOPは作れます）');
+    });
+});
+
+document.getElementById('cm-save').addEventListener('click', function () {
+  var name = document.getElementById('cm-name').value.trim();
+  if (!name) { showError('キャラの名前を入れてください。'); return; }
+  if (!cmResult_) return;
+  showLoading('保存しています…');
+  var result = cmResult_;
+  runServer('api_saveCharacter', { 名前: name, 画風: cmTouch_,
+    雰囲気: document.getElementById('cm-mood').value.trim(),
+    mimeType: result.mimeType, base64: result.base64 })
+    .then(function (r) {
+      hideLoading();
+      characters_ = null;  // マスタを次回再取得
+      state.characterFileId = r.イラストFileID;
+      document.getElementById('character-modal').hidden = true;
+      cutoutCharacterUri_('data:' + result.mimeType + ';base64,' + result.base64).then(function (uri) {
+        portraitCache_[r.イラストFileID] = uri;
+        syncCharacterUI_();
+      });
+    })
+    .catch(function (e) { hideLoading(); showError(e.message); });
+});
+
 function collectConfirm_() {
   var get = function (k) {
     var el = document.querySelector('[data-field="' + k + '"]');
@@ -468,6 +641,13 @@ function collectConfirm_() {
       商品名: get('商品名'), 補足: get('補足'), 価格: get('価格'),
       容量: get('容量'), 生産者: get('生産者'), 生産者のひとこと: get('生産者のひとこと'),
       アピールポイント: lines('アピールポイント'),
+    };
+  }
+  if (state.popType === 'character') {
+    if (!get('商品名')) { showError('商品名は必須です。'); return null; }
+    return {
+      商品名: get('商品名'), 吹き出し: lines('吹き出し'),
+      生産者: get('生産者'), 生産者のひとこと: get('生産者のひとこと'), 価格: get('価格'),
     };
   }
   if (!get('主題')) { showError('主題は必須です。'); return null; }
@@ -486,6 +666,9 @@ function requestCatches() {
   var fields = collectConfirm_();
   if (!fields) return;
   state.fields = fields;
+  // 手描き線のシードは3案を作るときに1度だけ決め、内容JSONに保存して再印刷でも同じ線にする。
+  // 編集（editPop）は保存済みの値を復元しこの経路を通らないため上書きされない
+  state.roughSeed = Math.floor(Math.random() * 1000000) + 1;
   showLoading('キャッチコピーを考えています…');
   runServer('api_generateCatches', { popType: state.popType, fields: fields })
     .then(function (catches) {
@@ -540,9 +723,9 @@ function contentFor_(i) {
 
 function renderVariants() {
   // イラスト（似顔絵・キャラ）が未取得なら取得後に一度だけ描き直す
-  var pending = pendingImageIds_(contentFor_(0));
+  var pending = pendingImages_(contentFor_(0));
   if (pending.length) {
-    Promise.all(pending.map(fetchPortrait_)).then(function (r) {
+    fetchPending_(pending).then(function (r) {
       if (r.some(Boolean)) rerenderKeepSelection_();
     });
   }
@@ -702,10 +885,10 @@ function renderPrint() {
   // 再印刷など未取得のイラスト（似顔絵・キャラ）は、取得後に一度だけ描き直す。
   // window.print() は同期実行なので、取得中は印刷ボタンを押させない
   // （押せると紙にイラストが載らないまま出てしまう）
-  var pending = pendingImageIds_(c);
+  var pending = pendingImages_(c);
   if (!pending.length) { setPrintBusy_(false); return; }
   setPrintBusy_(true, 'イラストを読み込んでいます…');
-  Promise.all(pending.map(fetchPortrait_)).then(function (r) {
+  fetchPending_(pending).then(function (r) {
     if (state.content !== c) return;   // 別のPOPに移っていたら触らない
     if (r.some(Boolean)) {
       document.getElementById('print-preview').innerHTML = renderPop(withPortrait_(c));
@@ -779,7 +962,7 @@ function savePopWithPng_() {
 document.getElementById('btn-print').addEventListener('click', function () {
   if (saving_) return;
   // 二重の保険: 取得が終わっていないなら印刷しない（ボタンは無効化済みだが状態ずれに備える）
-  if (pendingImageIds_(state.content).length) {
+  if (pendingImages_(state.content).length) {
     showError('イラストの読み込みが終わるまで少しお待ちください。');
     return;
   }

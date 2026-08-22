@@ -32,6 +32,7 @@
       <div class="choice-row">
         <div class="choice on" id="choice-product"><span class="ic">🏷</span>商品型（棚札）<span class="sub2">横長・値段が主役</span></div>
         <div class="choice" id="choice-explain"><span class="ic">📄</span>説明型（A4）<span class="sub2">縦長・くわしい説明</span></div>
+        <div class="choice" id="choice-character"><span class="ic">🧸</span>キャラクター型（A4）<span class="sub2">キャラ＋吹き出し</span></div>
       </div>
     </div>
     <div class="field"><label>インタビューの入れ方(どちらでもOK)</label>
@@ -62,6 +63,15 @@
       </div>
       <img id="portrait-preview" class="portrait-thumb" alt="" hidden>
       <div class="hint" style="color:#8a8375">登録済みの生産者を選ぶと、POPに似顔絵が入ります。</div>
+    </div>
+    <div class="field" id="character-field" hidden>
+      <label>キャラクター（キャラマスタ）</label>
+      <div class="portrait-row">
+        <select id="character-select" class="input"><option value="">なし</option></select>
+        <button type="button" class="btn mini ghost" id="btn-character-new">＋ 商品名から新しく作る</button>
+      </div>
+      <img id="character-preview" class="portrait-thumb" alt="" hidden>
+      <div class="hint" style="color:#8a8375">登録済みのキャラを選ぶと、POPの中央に入ります。選ばない場合は商品名を大きく印刷します。</div>
     </div>
     <div class="btn-row">
       <button class="btn ghost" id="confirm-back">← もどる</button>
@@ -194,6 +204,31 @@
       <button type="button" class="btn ghost" id="pm-cancel">閉じる</button>
       <button type="button" class="btn ghost" id="pm-generate">🎨 イラストを作る</button>
       <button type="button" class="btn big" id="pm-save" disabled>この似顔絵で保存</button>
+    </div>
+  </div>
+</div>
+
+<div id="character-modal" class="modal" hidden>
+  <div class="modal-box">
+    <h3>🧸 商品名からキャラクターを作る</h3>
+    <div class="field"><label>キャラの名前（例: 梨。この名前で使い回します）</label><input id="cm-name" class="input"></div>
+    <div class="field"><label>雰囲気（任意）</label>
+      <input id="cm-mood" class="input" placeholder="例: 燕尾服を着た紳士 / 元気な女の子 / のんびりしたおじいさん">
+      <div class="hint">性格や衣装を書くと、キャラらしさが出やすくなります。空欄でも作れます。</div>
+    </div>
+    <div class="field"><label>画風</label>
+      <div class="ft-btns">
+        <button type="button" class="cm-touch on" data-touch="marker">マーカー</button>
+        <button type="button" class="cm-touch" data-touch="enpitsu">色鉛筆</button>
+        <button type="button" class="cm-touch" data-touch="suisai">水彩</button>
+      </div>
+    </div>
+    <img id="cm-preview" class="portrait-big" alt="" hidden>
+    <div class="hint2">写真は使いません。商品名と雰囲気の文字だけから AI が描きます。<br>気に入らなければ「イラストを作る」を押し直すと作り直せます。同じ名前で保存すると差し替わりますが、前のイラストは残るので過去のPOPも再印刷できます。</div>
+    <div class="btn-row">
+      <button type="button" class="btn ghost" id="cm-cancel">閉じる</button>
+      <button type="button" class="btn ghost" id="cm-generate">🎨 イラストを作る</button>
+      <button type="button" class="btn big" id="cm-save" disabled>このキャラで保存</button>
     </div>
   </div>
 </div>

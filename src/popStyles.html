@@ -258,7 +258,10 @@
   .list b { background: linear-gradient(transparent 55%,#ffe08a 55%); }
 
   /* ===== キャラクター型（A4 210×297mm） ===== */
-  .pop.chara { width: 100%; aspect-ratio: 210 / 297; background: #fffdf7;
+  /* セレクタは .chara（クラス1つ）にする。.pop.chara だと appCss の
+     .pick-preview .pop { width: 720px } と詳細度が同点になり、後読みのこちらが
+     勝ってサムネイルの縮小が効かなくなる（.a4 が単一クラスなのと同じ理由） */
+  .chara { width: 100%; aspect-ratio: 210 / 297; background: #fffdf7;
     display: flex; flex-direction: column; padding: 3cqw; box-sizing: border-box;
     position: relative; overflow: hidden; }
 

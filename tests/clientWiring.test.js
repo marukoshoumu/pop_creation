@@ -119,15 +119,56 @@ test('クライアント: withPortrait_ が似顔絵とキャラを別のフィ�
   assert.strictEqual(ctx.withPortrait_(miss), miss);
 });
 
-test('クライアント: pendingImageIds_ が未取得の似顔絵とキャラを両方拾う', () => {
+test('クライアント: pendingImages_ が未取得の似顔絵とキャラを種類つきで拾う', () => {
   const ctx = loadClientScope();
+  const plain = (list) => [...list].map((x) => ({ id: x.id, kind: x.kind }));
   ctx.portraitCache_['HAVE'] = 'data:image/png;base64,X';
   assert.deepStrictEqual(
-    [...ctx.pendingImageIds_({ producerFileId: 'HAVE', characterFileId: 'NEED' })], ['NEED']);
+    plain(ctx.pendingImages_({ producerFileId: 'HAVE', characterFileId: 'NEED' })),
+    [{ id: 'NEED', kind: 'character' }]);
   assert.deepStrictEqual(
-    [...ctx.pendingImageIds_({ producerFileId: 'NEED1', characterFileId: 'NEED2' })], ['NEED1', 'NEED2']);
-  assert.deepStrictEqual([...ctx.pendingImageIds_({})], []);
-  assert.deepStrictEqual([...ctx.pendingImageIds_(null)], []);
+    plain(ctx.pendingImages_({ producerFileId: 'N1', characterFileId: 'N2' })),
+    [{ id: 'N1', kind: 'portrait' }, { id: 'N2', kind: 'character' }]);
+  assert.deepStrictEqual(plain(ctx.pendingImages_({})), []);
+  assert.deepStrictEqual(plain(ctx.pendingImages_(null)), []);
+});
+
+test('クライアント: fetchImage_ はキャラだけ白フチなしで切り抜く（§5.5）', async () => {
+  const ctx = loadClientScope();
+  // 実際の fetchImage_ を通す。runServer と cutoutUri_ はグローバル参照なので差し替えが効く
+  const seen = [];
+  ctx.runServer = function (name, fileId) {
+    seen.push({ api: name, fileId: fileId });
+    return Promise.resolve({ mimeType: 'image/png', base64: 'AAA' });
+  };
+  ctx.cutoutUri_ = function (uri, opts) {
+    seen.push({ cutout: uri, opts: opts === undefined ? 'default' : opts });
+    return Promise.resolve(uri + '#cut');
+  };
+
+  const forChara = await ctx.fetchImage_('C1', 'character');
+  const forFace = await ctx.fetchImage_('P1', 'portrait');
+
+  assert.strictEqual(forChara, 'data:image/png;base64,AAA#cut');
+  assert.strictEqual(forFace, 'data:image/png;base64,AAA#cut');
+  // どちらも同じ取得API（キャラ専用APIは作らない。設計書 §3.3）
+  assert.deepStrictEqual(seen.filter((x) => x.api).map((x) => x.api),
+    ['api_getPortrait', 'api_getPortrait']);
+  // VM コンテキスト由来のオブジェクトは prototype が別なのでプロパティで見る
+  const opts = seen.filter((x) => 'opts' in x).map((x) => x.opts);
+  assert.strictEqual(opts[0].outline, false, 'キャラに白フチが付いている');
+  assert.strictEqual(opts[1], 'default', '似顔絵の白フチが消えている（回帰）');
+  // 2度目はキャッシュから返り、サーバーを叩かない
+  seen.length = 0;
+  assert.strictEqual(await ctx.fetchImage_('C1', 'character'), 'data:image/png;base64,AAA#cut');
+  assert.deepStrictEqual(seen, [], 'キャッシュが効いていない');
+});
+
+test('クライアント: fetchImage_ は取得失敗でも例外を投げず null を返す（POPは作れる）', async () => {
+  const ctx = loadClientScope();
+  ctx.runServer = function () { return Promise.reject(new Error('通信に失敗しました')); };
+  assert.strictEqual(await ctx.fetchImage_('X', 'character'), null);
+  assert.strictEqual(await ctx.fetchImage_('', 'character'), null);
 });
 
 test('クライアント: popRecord_ が種別ごとに正しい 種別/サイズ/商品名 を返す', () => {
@@ -156,4 +197,17 @@ test('クライアント: state の初期値に characterFileId と roughSeed �
   const ctx = loadClientScope();
   assert.strictEqual(ctx.state.characterFileId, '');
   assert.strictEqual(typeof ctx.state.roughSeed, 'number');
+});
+
+test('クライアント: requestCatches が roughSeed を毎回引き直す（POPごとに違う線にする）', () => {
+  const ctx = loadClientScope();
+  ctx.collectConfirm_ = function () { return { 商品名: '梨', 吹き出し: [] }; };
+  ctx.showLoading = function () {};
+  ctx.runServer = function () { return { then: function () { return { catch: function () {} }; } }; };
+  const seeds = new Set();
+  for (let i = 0; i < 20; i++) { ctx.requestCatches(); seeds.add(ctx.state.roughSeed); }
+  assert.ok(seeds.size > 15, 'seed が固定されている（全POPの輪郭が同一になる）: ' + seeds.size);
+  seeds.forEach((v) => {
+    assert.ok(Number.isInteger(v) && v >= 1, 'seed が正の整数でない: ' + v);
+  });
 });
