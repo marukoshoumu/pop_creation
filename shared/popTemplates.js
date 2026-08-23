@@ -33,24 +33,34 @@ function bubbleRand_(seed) {
 function bubbleFmt_(v) { return Math.round(v * 10) / 10; }
 
 /**
- * 吹き出しの輪郭パス（viewBox 0 0 100 60 前提。CSS 側で箱いっぱいに伸ばす）。
+ * 吹き出しの輪郭パス。viewBox の幅は BUBBLE_W 固定・高さは vh（既定 BUBBLE_H）。
  * 周上の点を結ぶ制御点を外へ張り出すと雲形、内へ引くとギザギザになる。
  * shape: 'cloud'=もこもこ雲形 / 'rough'=ギザギザ / 'round'=角丸（既定）
+ *
+ * vh を箱の実アスペクトに合わせるのが要点。SVG は preserveAspectRatio="none" で
+ * 箱いっぱいに伸ばすので、viewBox を 100:60 に固定したままだと箱との比の差だけ
+ * 輪郭も線幅も歪む（A4実寸の実測で、箱 28.1:22 に対し viewBox 100:60 ＝ 縦に約1.3倍
+ * 引き伸ばされていた）。縦に伸ばした吹き出しほど雲形のスカラップが潰れる。
  */
-function bubblePath_(shape, seed) {
+function bubblePath_(shape, seed, vh) {
   var rnd = bubbleRand_(seed);
+  var h = Number(vh) > 0 ? Number(vh) : BUBBLE_H;
   var n, bulge, jitter;
   if (shape === 'cloud') { n = 14; bulge = 1.35; jitter = 1.6; }
   else if (shape === 'rough') { n = 18; bulge = 0.72; jitter = 2.2; }
   // round は分割を粗く・揺らぎを大きくしないと機械描画の楕円に見えてしまう
   else { n = 12; bulge = 1.04; jitter = 2.4; }
-  var cx = BUBBLE_W / 2, cy = BUBBLE_H / 2;
-  var rx = cx - 4, ry = cy - 4;
+  var cx = BUBBLE_W / 2, cy = h / 2;
+  // 内側の逃げは軸ごとに比例させる。絶対値 4 のままだと縦長 viewBox で逃げが
+  // 相対的に足りなくなり、膨らんだ輪郭が viewBox の上下で切れる
+  var rx = cx - 4, ry = cy - 4 * (h / BUBBLE_H);
+  // 揺らぎも軸ごとに比例させないと、縦長 viewBox では縦の揺らぎだけが相対的に消える
+  var jy = jitter * (h / BUBBLE_H);
   var pts = [];
   for (var i = 0; i < n; i++) {
     var a = (i / n) * Math.PI * 2;
     pts.push([cx + Math.cos(a) * (rx + (rnd() - 0.5) * jitter),
-      cy + Math.sin(a) * (ry + (rnd() - 0.5) * jitter)]);
+      cy + Math.sin(a) * (ry + (rnd() - 0.5) * jy)]);
   }
   var d = 'M' + bubbleFmt_(pts[0][0]) + ',' + bubbleFmt_(pts[0][1]);
   for (var k = 0; k < n; k++) {
@@ -62,17 +72,33 @@ function bubblePath_(shape, seed) {
   return d + 'Z';
 }
 
+/* 輪郭線の目標の太さ（紙幅比 = cqw）。viewBox 単位ではなく紙面上の見た目で揃える */
+var BUBBLE_STROKE_CQW = 0.34;
+/* ギザギザは同じ太さだと弱く見えるので少しだけ太くする（旧 .pop.chara.c2 の 1.5 相当） */
+var BUBBLE_STROKE_ROUGH = 1.25;
+
 /**
  * 輪郭 SVG。生成に失敗しても POP は出す（CSS の実線吹き出しのまま残る）。
  * shape をクラスに出すのは、輪郭が内側に食い込む rough だけ余白を広げる必要があるため
  * （外接矩形と同じ余白では文字が線を跨ぐ）。
+ * wCqw（箱の幅）を渡すと線幅を紙面基準で揃える。3案でレイアウトが変わり
+ * 吹き出しの幅が 25〜48cqw と倍近く開くため、viewBox 単位の固定値のままだと
+ * 幅の広い案だけ線が倍近く太く出てしまう。
  */
-function bubbleSvg_(shape, seed) {
+function bubbleSvg_(shape, seed, vh, wCqw) {
+  var h = Number(vh) > 0 ? Number(vh) : BUBBLE_H;
   var d;
-  try { d = bubblePath_(shape, seed); } catch (e) { return ''; }
+  try { d = bubblePath_(shape, seed, h); } catch (e) { return ''; }
   var kind = CHARACTER_SHAPE_NAMES[shape] ? shape : 'round';
-  return '<svg class="bsvg bsvg-' + kind + '" viewBox="0 0 ' + BUBBLE_W + ' ' + BUBBLE_H + '" ' +
-    'preserveAspectRatio="none" aria-hidden="true"><path d="' + d + '"/></svg>';
+  var w = Number(wCqw);
+  var st = '';
+  if (w > 0) {
+    var target = BUBBLE_STROKE_CQW * (kind === 'rough' ? BUBBLE_STROKE_ROUGH : 1);
+    // path 自身に inline style を置かないと CSS の .bsvg path { stroke-width } に負ける
+    st = ' style="stroke-width:' + bubbleFmt_(target * BUBBLE_W / w) + '"';
+  }
+  return '<svg class="bsvg bsvg-' + kind + '" viewBox="0 0 ' + BUBBLE_W + ' ' + bubbleFmt_(h) + '" ' +
+    'preserveAspectRatio="none" aria-hidden="true"><path d="' + d + '"' + st + '/></svg>';
 }
 
 function nl2brHtml_(s) {
@@ -400,18 +426,100 @@ function charaMainStyle_(name, hasFig) {
   return ' style="font-size:calc(' + (Math.floor(size * 10) / 10) + 'cqw * var(--fs,1))"';
 }
 
-/* 本文帯のおおよその高さ（cqw）。A4 は 141cqw 高、見出しと下段でこれくらい残る */
-var CHARA_BODY_CQW = 84;
-var CHARA_BODY_GAP_CQW = 2;
+/* ===== 本体グリッドの寸法 =====
+ * 単位は cqw。cqw の基準は「紙幅」ではなく .pop の**内容ボックス幅**なので、
+ * 左右 padding 3% の c1/c2 では 1cqw = 紙幅の 0.94%、padding 7.5% の c3 では 0.85% になる。
+ * ここを紙幅基準と取り違えると列幅も吹き出しの縦横比もずれる。
+ *
+ * A4実寸で実測した各段の高さ（cqw・2026-08-23）:
+ *   c1/c2 … 見出し 23.9 / 本体 94.7 / 下段 24.0
+ *   c3    … 見出し 24.0 / 本体 109.8 / 下段 24.0（内容ボックスが狭いぶん cqw 値は大きく出る）
+ * 見出しと下段は文字数で上下するので代表値。実際の充填は scripts/check-chara.js で測る。
+ * 実測より少しだけ小さく取る。大きく取ると --bmax の合計が列を超えて flex が縮め、
+ * 箱の縦横比が輪郭 SVG の viewBox とずれる（小さめなら箱は --bmax ちょうどに収まる）。
+ */
+var CHARA_BODY_CQW = 94;         // c1 / c2 の本体の高さ
+var CHARA_BODY_C3_CQW = 109;     // c3 の本体の高さ
+var CHARA_BODY_GAP_CQW = 2;      // 吹き出し同士の縦の間隔
+var CHARA_COL_GAP_CQW = 1;       // グリッドの列間
+/* .chara-body の padding 1.4cqw ×2 を引いた内寸（.chara の padding は cqw の基準側に入る） */
+var CHARA_INNER_CQW = 97.2;
+
+/* 吹き出しは幅のこの倍より縦長にしない。細長い短冊になると文字が読みにくい */
+var CHARA_BUBBLE_RATIO_MAX = 2;
+
+/* c1（左右）: 吹き出し列の幅。2件以下は列を細くしてキャラに幅を回す */
+var CHARA_C1_SIDE_CQW = 25;
+var CHARA_C1_SIDE_FEW_CQW = 20;
+var CHARA_C1_FEW_COUNT = 2;
+/* c2（上帯＋キャラ大）: 帯の高さの上限と、帯の吹き出し1枚の高さの上限 */
+var CHARA_C2_BAND_CQW = 36;
+var CHARA_C2_BUBBLE_CQW = 21;
+/* 生産者のひとこと（下段の吹き出し）。CSS 側も同じ寸法で固定する。
+   高さを内容任せにすると輪郭の縦横比が毎回変わって viewBox を合わせられず、
+   本体の高さも動くので吹き出しの寸法計算まで崩れる（4行のひとことで実際に破綻した）。
+   輪郭は variant によらず cloud を使う。ひとことは20字を超える長文になり、
+   内側に食い込む rough では 30cqw の高さを取っても最小サイズすら入らない */
+var CHARA_QUOTE_W_CQW = 40;
+var CHARA_QUOTE_H_CQW = 24;
+var CHARA_QUOTE_SHAPE = 'cloud';
+/* c3（左寄せ）: 右の吹き出し列の幅。件数が多いときは列を広げて高さを稼ぐ */
+var CHARA_C3_SIDE_CQW = 34;
+var CHARA_C3_SIDE_WIDE_CQW = 40;
+var CHARA_C3_WIDE_COUNT = 5;
 
 /**
- * 吹き出しの上限高さを片側の件数から決める。固定値だと4段（7〜8件）で列が溢れ、
- * flex が縮めきれずに文字が輪郭からはみ出す（実測で確認）。
+ * variant と吹き出し件数から本体グリッドの寸法を決める。
+ *
+ * 3案はレイアウトそのものを変える（設計書 §4.5 の「輪郭の形だけ変える軽量 variant」は
+ * 実機の3案プレビューで差が視認できず、2026-08-22 のフィードバックで却下された）。
+ *   c1 = キャラ中央・吹き出し左右2列 / c2 = 吹き出しは上部の帯・キャラを下に大きく /
+ *   c3 = キャラ左寄せ・吹き出しは右1列
+ *
+ * 返す width/height は吹き出し1枚の箱の寸法で、輪郭 SVG の viewBox と線幅の基準になる。
+ * 高さは「列を埋めきる値」と「幅×比の上限」の小さい方。前者だけだと件数が少ないときに
+ * 短冊が伸び、後者だけだと列の下が空く。
  */
-function charaBodyStyle_(count) {
-  var per = Math.max(1, Math.ceil(count / 2));
-  var max = (CHARA_BODY_CQW - (per - 1) * CHARA_BODY_GAP_CQW) / per;
-  return ' style="--bmax:' + bubbleFmt_(Math.min(24, max)) + 'cqw"';
+function charaLayout_(variant, count, hasFig) {
+  var n = Math.max(0, Math.floor(Number(count)) || 0);
+  /** 列を埋めきる高さと「幅×比の上限」の小さい方。前者だけだと件数が少ないときに
+      短冊が伸び、後者だけだと列の下が空く */
+  function fit(avail, rows, width) {
+    return Math.min((avail - (rows - 1) * CHARA_BODY_GAP_CQW) / rows,
+      width * CHARA_BUBBLE_RATIO_MAX);
+  }
+  if (variant === 'c2') {
+    var rows = Math.max(1, Math.ceil(n / 2));
+    var w2 = (CHARA_INNER_CQW - CHARA_COL_GAP_CQW) / 2;
+    // キャラが無い案では帯が本体を全部使う。帯の上限のままだと 8件×長文で
+    // 吹き出しが 7cqw まで潰れ、文字が輪郭を突き抜ける（実測で確認）
+    var band = hasFig ? CHARA_C2_BAND_CQW : CHARA_BODY_CQW;
+    var h2 = hasFig
+      ? Math.min(fit(band, rows, w2), CHARA_C2_BUBBLE_CQW)
+      : fit(band, rows, w2);
+    return { side: 0, width: w2, height: h2 };
+  }
+  if (variant === 'c3') {
+    var side3 = n >= CHARA_C3_WIDE_COUNT ? CHARA_C3_SIDE_WIDE_CQW : CHARA_C3_SIDE_CQW;
+    return { side: side3, width: side3,
+      height: fit(CHARA_BODY_C3_CQW, Math.max(1, n), side3) };
+  }
+  var side = n <= CHARA_C1_FEW_COUNT ? CHARA_C1_SIDE_FEW_CQW : CHARA_C1_SIDE_CQW;
+  return { side: side, width: side,
+    height: fit(CHARA_BODY_CQW, Math.max(1, Math.ceil(n / 2)), side) };
+}
+
+/** 箱の縦横比に合わせた viewBox の高さ。極端な比は輪郭が破綻するので挟む */
+function bubbleViewH_(box) {
+  if (!(box.width > 0) || !(box.height > 0)) return BUBBLE_H;
+  return Math.min(300, Math.max(20, BUBBLE_W * box.height / box.width));
+}
+
+/** 本体グリッドに渡す寸法。CSS 側は --side / --bmax だけを見る */
+function charaBodyStyle_(box) {
+  var v = '--bmax:' + bubbleFmt_(box.height) + 'cqw';
+  if (box.side > 0) v = '--side:' + bubbleFmt_(box.side) + 'cqw;' + v;
+  return ' style="' + v + '"';
 }
 
 /** キャラ画像。データURI以外は描かない（外部URL・javascript: の埋め込みを防ぐ） */
@@ -441,14 +549,91 @@ function emphasizeWords_(escaped, words) {
   return out;
 }
 
+/**
+ * 文字を収めてよい内接楕円の半径（箱の半分に対する比）。
+ * bubblePath_ が実際に描くパスを数値サンプリングして測った値
+ * （tests/popTemplates.test.js「輪郭の内側に BUBBLE_FIT の楕円が収まる」が検証する）。
+ * rough は制御点を内へ引く（bulge 0.72）ぶん深く食い込むので他より小さい。
+ */
+var BUBBLE_FIT = { cloud: 0.84, rough: 0.7, round: 0.81 };
+var BUBBLE_LH = 1.28;              // CSS の line-height と対
+var BUBBLE_FS_MIN = 2.4;
+var BUBBLE_FS_MAX = 7;
+var BUBBLE_FS_STEP = 0.1;
+var BUBBLE_MAX_LINES = 5;
+/* 1行の最小字数。これを下回ると単語の途中で折れて読みにくくなる
+   （実測: 3字幅にすると「たっぷり」が「たっぷ／り」に割れた） */
+var BUBBLE_MIN_PER_LINE = 4;
+/* 楕円の判定に持たせる安全率。word-break:auto-phrase は文節で折るので、
+   指定した折返し幅より手前で改行して行数が1行増えることがある */
+var BUBBLE_FIT_MARGIN = 0.93;
+
+/**
+ * 吹き出しの文字サイズと折返し幅（ともに cqw）を決める。
+ *
+ * 固定サイズだと、3案でレイアウトが変わって箱の大きさが 22.5×45 から 48×7.5 まで
+ * 開いたときに中身がすかすかになる。POP は「遠くから2秒で読ませる」ので、
+ * 箱が大きいなら文字も大きくしないと意味がない。
+ *
+ * 収まり判定は矩形ではなく楕円で行う（輪郭は角丸ではなく丸い塊で、箱の四隅は輪郭の外）。
+ * 行数も探索して折返し幅を span に明示するのが要点。ブラウザ任せに「入るだけ詰める」と
+ * 横長の箱で文字列が幅いっぱいの1〜2行になり、楕円の細い端に文字が乗ってはみ出す。
+ * 行を短く折れば縦に伸びても楕円の太い中央に収まり、結果として字を大きくできる。
+ */
+function bubbleTextFit_(text, box, shape, extraLines) {
+  var n = Math.max(1, String(text == null ? '' : text).length);
+  var extra = Math.max(0, Math.floor(Number(extraLines)) || 0);
+  var fit = BUBBLE_FIT[shape] || BUBBLE_FIT.round;
+  // CSS の padding は差し引かない。padding は文字を端から離すための仕組みで、
+  // 実際の制約はこの楕円のほう（二重に引くと箱が横長のとき文字が不必要に小さくなる）
+  var a = (box.width / 2) * fit * BUBBLE_FIT_MARGIN;
+  var b = (box.height / 2) * fit * BUBBLE_FIT_MARGIN;
+  var best = null;
+  if (a > 0 && b > 0) {
+    for (var f = BUBBLE_FS_MIN; f <= BUBBLE_FS_MAX + 1e-9; f += BUBBLE_FS_STEP) {
+      for (var L = 1; L <= BUBBLE_MAX_LINES; L++) {
+        var perLine = Math.ceil(n / L);
+        if (perLine < BUBBLE_MIN_PER_LINE && L > 1) continue;
+        var w = perLine * f;
+        var h = (L + extra) * f * BUBBLE_LH;
+        if (w > 2 * a) continue;
+        if (Math.pow(w / (2 * a), 2) + Math.pow(h / (2 * b), 2) <= 1) {
+          best = { size: f, width: w };
+        }
+      }
+    }
+  }
+  if (!best) {
+    // どう折っても入らない極端なケース（横長の帯に長文8件など）。
+    // 最小サイズで、楕円の中央帯に収まる幅に折って被害を最小にする
+    best = { size: BUBBLE_FS_MIN, width: Math.max(BUBBLE_FS_MIN * 2, 2 * a * 0.7) };
+  }
+  return { size: Math.round(best.size * 10) / 10, width: Math.round(best.width * 10) / 10 };
+}
+
+/** 互換用。文字サイズだけが要るとき（テストと呼び出し側の可読性のため） */
+function bubbleFontSize_(text, box, shape) {
+  return bubbleTextFit_(text, box, shape).size;
+}
+
+/**
+ * 箱に合わせて算出した文字サイズを CSS 値にする。
+ * 文字サイズ調整（--fs）は縮める方向だけ効かせる。輪郭ぎりぎりまで文字を大きくしているので、
+ * 「大きめ」で 1.15 倍すると文字が輪郭から出る（他の要素では従来どおり拡大が効く）。
+ */
+function bubbleFontStyle_(size) {
+  return 'min(' + size + 'cqw, ' + size + 'cqw * var(--fs,1))';
+}
+
 /** 吹き出し1枚。輪郭 SVG を背面に敷き、文字は span で前面に置く */
-function bubbleBoxHtml_(text, shape, seed, i, words) {
+function bubbleBoxHtml_(text, shape, seed, i, words, box) {
   var s = String(text);
-  // 色は4本をローテーション。参考の手書きPOPは吹き出しごとに色を変えている
-  // （accent 指定時は CSS 側でその色に寄せて統一感を出す）
-  return '<div class="b h' + (i % 4) + (s.length >= BUBBLE_LONG_LEN ? ' long' : '') + '">' +
-    bubbleSvg_(shape, seed + i * BUBBLE_SEED_STEP) +
-    '<span>' + emphasizeWords_(escapeHtml(s), words) + '</span>' +
+  var t = bubbleTextFit_(s, box, shape);
+  return '<div class="b h' + (i % 4) + (s.length >= BUBBLE_LONG_LEN ? ' long' : '') +
+    '" style="font-size:' + bubbleFontStyle_(t.size) + '">' +
+    bubbleSvg_(shape, seed + i * BUBBLE_SEED_STEP, bubbleViewH_(box), box.width) +
+    '<span style="max-width:' + t.width + 'cqw">' +
+    emphasizeWords_(escapeHtml(s), words) + '</span>' +
     bubbleDecorHtml_(seed, i) + '</div>';
 }
 
@@ -467,7 +652,9 @@ function bubbleDecorHtml_(seed, i) {
   var g = DECOR_GLYPHS[Math.floor(rnd() * DECOR_GLYPHS.length) % DECOR_GLYPHS.length];
   // 偶数番は左カラム＝紙の左余白側、奇数番は右カラム＝右余白側。
   // 上下にずらすと隣の吹き出しの文字に重なるので、外側の余白に逃がす
-  var side = i % 2 === 0 ? 'left:-3.6cqw' : 'right:-3.6cqw';
+  // 外側へのはみ出し量。紙の余白（.chara-body の 1.4cqw ＋ .chara の 3%）から
+  // グリフの半分（最大 2cqw）を引いた範囲に収める。3.6cqw では端で切れていた
+  var side = i % 2 === 0 ? 'left:-2.2cqw' : 'right:-2.2cqw';
   return '<span class="dc d' + (i % 4) + '" style="' + side +
     ';font-size:' + bubbleFmt_(2.6 + rnd() * 1.4) +
     'cqw;transform:translateY(' + bubbleFmt_(rnd() * 60 - 30) +
@@ -489,16 +676,25 @@ function renderCharacter_(c) {
     .filter(function (s) { return s !== ''; });
   var fig = charaFigHtml_(f);
   var words = Array.isArray(f.強調語) ? f.強調語 : [];
+  var box = charaLayout_(v, list.length, !!fig);
   var L = [], R = [];
   list.forEach(function (s, i) {
-    (i % 2 === 0 ? L : R).push(bubbleBoxHtml_(s, shape, seed, i, words));
+    // c3 は右1列に積む。左右に振ると片側だけを隠すことになり半数が消える
+    var right = v === 'c3' || i % 2 === 1;
+    (right ? R : L).push(bubbleBoxHtml_(s, shape, seed, i, words, box));
   });
 
   var q = stripQuotes_(f.生産者のひとこと);
   var who = f.生産者 ? escapeHtml(f.生産者) : '生産者';
+  var qbox = { side: 0, width: CHARA_QUOTE_W_CQW, height: CHARA_QUOTE_H_CQW };
+  // 署名（— ○○より）も同じ箱に入るので字数に数える
+  // 署名（— ○○より）は display:block で必ず別行になるので、その1行ぶんを字数に足す
+  var qt = q ? bubbleTextFit_(q + '「」', qbox, CHARA_QUOTE_SHAPE, 1) : null;
   var quote = q
-    ? '<div class="chara-quote">' + bubbleSvg_(shape, seed + 7919) +
-      '<span>「' + emphasizeWords_(escapeHtml(q), words) + '」<i>— ' + who + 'より</i></span></div>'
+    ? '<div class="chara-quote" style="font-size:' + bubbleFontStyle_(qt.size) + '">' +
+      bubbleSvg_(CHARA_QUOTE_SHAPE, seed + 7919, bubbleViewH_(qbox), qbox.width) +
+      '<span style="max-width:' + qt.width + 'cqw">「' + emphasizeWords_(escapeHtml(q), words) +
+      '」<i>— ' + who + 'より</i></span></div>'
     : '';
   var price = shelfPriceHtml_(f.価格);
   var name = escapeHtml(f.商品名 || '');
@@ -516,7 +712,7 @@ function renderCharacter_(c) {
     '  <div class="main"' + charaMainStyle_(f.商品名, !!fig) + '><span class="o3">' + name + '</span>' +
       '<span class="o2">' + name + '</span><span class="o1">' + name + '</span></div>',
     '</div>',
-    '<div class="chara-body"' + charaBodyStyle_(list.length) + '>',
+    '<div class="chara-body"' + charaBodyStyle_(box) + '>',
     '  <div class="chara-side l">' + L.join('') + '</div>',
     '  <div class="chara-mid">' + fig + '</div>',
     '  <div class="chara-side r">' + R.join('') + '</div>',
@@ -535,5 +731,5 @@ function renderPop(content) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { renderPop, escapeHtml, bubblePath_, bubbleSvg_ };
+  module.exports = { renderPop, escapeHtml, bubblePath_, bubbleSvg_, charaLayout_, bubbleFontSize_ };
 }

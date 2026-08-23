@@ -345,6 +345,93 @@ test('bubbleSvg_: preserveAspectRatio=none の svg で path を包む', () => {
   assert.ok(svg.includes('class="bsvg bsvg-cloud"'));
 });
 
+test('bubblePath_: vh を渡すとその高さの viewBox に収まる', () => {
+  [24, 60, 120, 300].forEach((vh) => {
+    ['cloud', 'rough', 'round'].forEach((shape) => {
+      const d = t.bubblePath_(shape, 4242, vh);
+      // 'M','Q','Z' を除いた数値列は x,y の交互。y だけを取り出して範囲を見る
+      const nums = d.match(/-?\d+(\.\d+)?/g).map(Number);
+      const ys = nums.filter((_, i) => i % 2 === 1);
+      ys.forEach((y) => {
+        assert.ok(y >= -vh * 0.2 && y <= vh * 1.2,
+          shape + '/vh=' + vh + ': y 座標 ' + y + ' が viewBox から大きく外れる');
+      });
+    });
+  });
+});
+
+test('bubblePath_: vh 既定は従来どおり（既存の見た目を変えない）', () => {
+  assert.strictEqual(t.bubblePath_('cloud', 7), t.bubblePath_('cloud', 7, 60));
+  assert.strictEqual(t.bubblePath_('cloud', 7), t.bubblePath_('cloud', 7, 0));
+  assert.strictEqual(t.bubblePath_('cloud', 7), t.bubblePath_('cloud', 7, 'abc'));
+});
+
+test('bubblePath_: 輪郭の内側に BUBBLE_FIT の楕円が収まる（文字の収まり判定の前提）', () => {
+  // bubbleFontSize_ は「箱の半分 × BUBBLE_FIT」の楕円に文字が入るかで判定している。
+  // 実際のパスがその楕円より内側へ食い込むと、判定を通った文字が輪郭からはみ出す。
+  const FIT = { cloud: 0.84, rough: 0.7, round: 0.81 };
+  const W = 100;
+  Object.keys(FIT).forEach((shape) => {
+    [60, 120, 200].forEach((vh) => {
+      let min = Infinity;
+      for (let seed = 1; seed < 400; seed += 7) {
+        const d = t.bubblePath_(shape, seed, vh);
+        const cx = W / 2, cy = vh / 2;
+        const rad = (x, y) => Math.hypot((x - cx) / (W / 2), (y - cy) / (vh / 2));
+        let cur = null;
+        (d.match(/[MQZ][^MQZ]*/g) || []).forEach((tk) => {
+          const nums = (tk.slice(1).match(/-?\d+(\.\d+)?/g) || []).map(Number);
+          if (tk[0] === 'M') { cur = [nums[0], nums[1]]; min = Math.min(min, rad(cur[0], cur[1])); }
+          else if (tk[0] === 'Q') {
+            const [qx, qy, x, y] = nums;
+            for (let u = 0; u <= 1.0001; u += 0.05) {
+              const px = (1 - u) * (1 - u) * cur[0] + 2 * (1 - u) * u * qx + u * u * x;
+              const py = (1 - u) * (1 - u) * cur[1] + 2 * (1 - u) * u * qy + u * u * y;
+              min = Math.min(min, rad(px, py));
+            }
+            cur = [x, y];
+          }
+        });
+      }
+      assert.ok(min >= FIT[shape], shape + '/vh=' + vh + ': 輪郭が ' + min.toFixed(3) +
+        ' まで食い込む（BUBBLE_FIT ' + FIT[shape] + ' より内側）');
+    });
+  });
+});
+
+test('bubbleFontSize_: 箱が大きいほど文字も大きくなる', () => {
+  const small = t.bubbleFontSize_('採れたて新鮮!', { width: 20, height: 14 }, 'cloud');
+  const big = t.bubbleFontSize_('採れたて新鮮!', { width: 40, height: 40 }, 'cloud');
+  assert.ok(big > small, '箱を大きくしても文字が大きくならない');
+});
+
+test('bubbleFontSize_: 収まらない箱でも最小サイズを返して落ちない', () => {
+  [{ width: 0, height: 0 }, { width: 5, height: 2 }, { width: NaN, height: 10 }].forEach((box) => {
+    const f = t.bubbleFontSize_('とても長い吹き出しの文言です', box, 'rough');
+    assert.ok(f > 0 && isFinite(f), JSON.stringify(box) + ': ' + f);
+  });
+});
+
+test('bubbleSvg_: vh が viewBox に反映される', () => {
+  assert.ok(t.bubbleSvg_('cloud', 9, 200).includes('viewBox="0 0 100 200"'));
+  assert.ok(t.bubbleSvg_('cloud', 9).includes('viewBox="0 0 100 60"'), '既定は 100 60');
+});
+
+test('bubbleSvg_: 箱の幅を渡すと線幅を紙面基準に揃える（幅が広いほど viewBox 上は細く）', () => {
+  const sw = (w) => Number((t.bubbleSvg_('cloud', 9, 60, w).match(/stroke-width:([\d.]+)/) || [])[1]);
+  const narrow = sw(22.5), wide = sw(48.1);
+  assert.ok(narrow > wide, '幅の広い箱ほど viewBox 単位の線幅は細くなるはず');
+  // 紙面上の太さ(cqw) = stroke-width × 箱幅 / 100。3案で揃っていること
+  // （stroke-width は小数1桁に丸めて出すので、その丸め幅ぶんの差は許容する）
+  assert.ok(Math.abs(narrow * 22.5 / 100 - wide * 48.1 / 100) < 0.02,
+    '紙面上の線の太さが揃っていない: ' + (narrow * 22.5 / 100) + ' vs ' + (wide * 48.1 / 100));
+});
+
+test('bubbleSvg_: 箱の幅を渡さなければ線幅は CSS に任せる', () => {
+  assert.ok(!t.bubbleSvg_('cloud', 9, 60).includes('stroke-width'));
+  assert.ok(!t.bubbleSvg_('cloud', 9, 60, 0).includes('stroke-width'));
+});
+
 test('bubbleSvg_: shape 別クラスを出す（rough だけ余白を広げるために CSS が必要）', () => {
   assert.ok(t.bubbleSvg_('rough', 1).includes('bsvg-rough'));
   assert.ok(t.bubbleSvg_('round', 1).includes('bsvg-round'));
@@ -406,6 +493,91 @@ test('renderPop(character): 吹き出しを左右カラムへ交互に振り分�
   assert.deepStrictEqual(counts(6), [3, 3]);
   assert.deepStrictEqual(counts(7), [4, 3]);
   assert.deepStrictEqual(counts(8), [4, 4]);
+});
+
+/* ===== 3案のレイアウト（2026-08-23）=====
+ * 「案3つの違いが分からない」という実機フィードバックを受け、variant で
+ * 吹き出しの輪郭の形だけでなくグリッド構造そのものを変えるようにした。
+ */
+
+test('charaLayout_: 3案で寸法が別物になる（同じ構造を返さない）', () => {
+  const a = t.charaLayout_('c1', 4, true);
+  const b = t.charaLayout_('c2', 4, true);
+  const c = t.charaLayout_('c3', 4, true);
+  assert.notDeepStrictEqual(a, b);
+  assert.notDeepStrictEqual(a, c);
+  assert.notDeepStrictEqual(b, c);
+  assert.ok(a.side > 0 && c.side > 0, 'c1 / c3 は吹き出し列の幅を持つ');
+  assert.strictEqual(b.side, 0, 'c2 は上部の帯なので列幅を持たない');
+  // c2 は紙幅を2分割した帯なので、列に置く c1 / c3 より吹き出しが広く低い
+  assert.ok(b.width > a.width && b.width > c.width, 'c2 の帯の吹き出しが列より広くない');
+  assert.ok(b.height < a.height && b.height < c.height, 'c2 の帯の吹き出しが低くない');
+});
+
+test('charaLayout_: 件数が増えても吹き出しの高さが列を溢れない', () => {
+  ['c1', 'c2', 'c3'].forEach((v) => {
+    for (let n = 1; n <= 8; n++) {
+      const box = t.charaLayout_(v, n, true);
+      assert.ok(box.height > 0, v + '/' + n + ': 高さが 0 以下');
+      const rows = v === 'c3' ? n : Math.ceil(n / 2);
+      // 列の実高（c1/c2 は 96cqw・c3 は 114cqw）を超えないこと
+      const avail = v === 'c3' ? 109 : 94;
+      assert.ok(box.height * rows + (rows - 1) * 2 <= avail + 0.01,
+        v + '/' + n + ': 合計 ' + (box.height * rows) + ' が列 ' + avail + ' を超える');
+    }
+  });
+});
+
+test('charaLayout_: 吹き出しは幅の2倍より縦長にならない（細長い短冊にしない）', () => {
+  ['c1', 'c2', 'c3'].forEach((v) => {
+    for (let n = 1; n <= 8; n++) {
+      const box = t.charaLayout_(v, n, true);
+      assert.ok(box.height <= box.width * 2 + 0.01, v + '/' + n + ': 縦横比が上限超え');
+    }
+  });
+});
+
+test('charaLayout_: c1 は2件以下で列を細くしキャラに幅を回す', () => {
+  assert.ok(t.charaLayout_('c1', 2, true).side < t.charaLayout_('c1', 3, true).side);
+});
+
+test('charaLayout_: c2 はキャラが無いとき帯ではなく本体の高さを使う', () => {
+  // 帯の上限のままだと 8件でひとつ 7cqw まで潰れ、文字が輪郭を突き抜ける
+  assert.ok(t.charaLayout_('c2', 8, false).height > t.charaLayout_('c2', 8, true).height);
+});
+
+test('charaLayout_: 不正な variant / 件数でも落ちず c1 相当を返す', () => {
+  ['zzz', undefined, null].forEach((v) => {
+    const box = t.charaLayout_(v, 4, true);
+    assert.ok(box.width > 0 && box.height > 0);
+  });
+  [0, -3, NaN, 'abc', undefined].forEach((n) => {
+    const box = t.charaLayout_('c1', n, true);
+    assert.ok(box.width > 0 && box.height > 0, '件数 ' + n + ' で寸法が壊れた');
+  });
+});
+
+test('renderPop(character): c3 は吹き出しを右1列に積む（左は空）', () => {
+  const html = chara({ variant: 'c3' });
+  const lineOf = (marker) => html.split('\n').find((l) => l.includes(marker)) || '';
+  const bubbles = (line) => (line.match(/class="b h\d(?: long)?"/g) || []).length;
+  assert.strictEqual(bubbles(lineOf('chara-side l')), 0, 'c3 で左カラムに吹き出しが残っている');
+  assert.strictEqual(bubbles(lineOf('chara-side r')), 4, 'c3 の右カラムに全件が入っていない');
+});
+
+test('renderPop(character): --side は c1/c3 だけに出す（c2 は帯なので列幅を持たない）', () => {
+  assert.ok(/--side:[\d.]+cqw/.test(chara({ variant: 'c1' })));
+  assert.ok(/--side:[\d.]+cqw/.test(chara({ variant: 'c3' })));
+  assert.ok(!/--side:/.test(chara({ variant: 'c2' })));
+});
+
+test('renderPop(character): 3案で吹き出しの viewBox が変わる（箱の縦横比に追従）', () => {
+  const vb = (v) => (chara({ variant: v }).match(/viewBox="0 0 100 ([\d.]+)"/) || [])[1];
+  const [a, b, c] = ['c1', 'c2', 'c3'].map(vb);
+  assert.ok(a && b && c, 'viewBox が出ていない');
+  assert.notStrictEqual(a, b);
+  assert.notStrictEqual(a, c);
+  assert.notStrictEqual(b, c);
 });
 
 test('renderPop(character): 0〜3件でも落ちず紙面が成立する（下限なし）', () => {

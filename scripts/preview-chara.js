@@ -8,18 +8,9 @@
  * cqw はコンテナ基準なので、実寸で描かないと印刷時の見た目と一致しない。
  * 表示用に transform: scale を掛けているが cqw の基準は実寸のまま。
  *
- * ブラウザのコンソールで下記を実行すると破綻を機械的に検査できる:
- *   [...document.querySelectorAll('.case')].flatMap(cs => {
- *     const pop = cs.querySelector('.pop.chara'), pr = pop.getBoundingClientRect(), iss = [];
- *     if (pop.scrollWidth > pop.clientWidth + 1) iss.push('横はみ出し');
- *     if (pop.scrollHeight > pop.clientHeight + 1) iss.push('縦はみ出し');
- *     pop.querySelectorAll('.b, .chara-quote').forEach((b, i) => {
- *       const br = b.getBoundingClientRect(), sp = b.querySelector('span').getBoundingClientRect();
- *       if (sp.height > br.height + 2) iss.push('#' + i + ' 文字が輪郭を超える');
- *       if (br.right > pr.right + 1 || br.left < pr.left - 1) iss.push('#' + i + ' POP外');
- *     });
- *     return iss.length ? [{ label: cs.dataset.label, iss }] : [];
- *   })
+ * 破綻検査（はみ出し・文字の輪郭超過）と、キャラ占有率・吹き出し列の充填率・
+ * 3案の差分量の測定は scripts/check-chara.js が headless でまとめて行う:
+ *   node scripts/preview-chara.js && node scripts/check-chara.js
  */
 const fs = require('fs'), path = require('path');
 const OUT = process.env.PREVIEW_OUT || path.join(require('os').tmpdir(), 'hureai-preview');

@@ -166,7 +166,10 @@ test('buildCharacterPrompt: 商品名・画風・文字禁止・輪郭線が入�
   assert.ok(s.includes('マーカー'), '画風の指定がない');
   assert.ok(s.includes('黒い輪郭線'), '紙に溶けないための輪郭指定がない');
   assert.ok(/文字・数字・ロゴ/.test(s), '文字を描かせない指示がない');
-  assert.ok(s.includes('白背景'), '切り抜き前提の白背景指定がない');
+  // 「白背景」ではなく「純白」まで書かせる。クリーム色や影が入ると
+  // クライアントのフラッドフィル切り抜きが空振りし、キャラが余白ごと縮んで出る
+  assert.ok(s.includes('純白'), '切り抜き前提の純白背景指定がない');
+  assert.ok(/影・グラデーション/.test(s), '背景に影やグラデーションを描かせない指示がない');
 });
 
 test('buildCharacterPrompt: 不正な画風は marker にフォールバック', () => {

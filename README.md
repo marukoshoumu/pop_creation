@@ -88,7 +88,10 @@ npx clasp deploy       # 新規デプロイを作成
 node scripts/preview-chara.js
 open $TMPDIR/hureai-preview/chara.html
 
-# ② アプリの画面遷移: google.script.run をスタブしてGAS無しで動かす
+# ② ①の結果を機械検査する（破綻＋キャラ占有率＋3案の差分量）
+node scripts/check-chara.js
+
+# ③ アプリの画面遷移: google.script.run をスタブしてGAS無しで動かす
 node scripts/preview-app.js
 cd $TMPDIR/hureai-preview && python3 -m http.server 8731
 # → http://localhost:8731/app.html を開く（file:// では動かない）
@@ -96,8 +99,19 @@ cd $TMPDIR/hureai-preview && python3 -m http.server 8731
 
 - **A4実寸で描くのが要点。** フォントは `cqw`（コンテナ基準）指定なので、縮小した箱で描くと
   印刷時の見た目と一致しない。`preview-chara.js` は実寸で描いたうえで表示用に `scale` を掛ける。
-- 破綻の機械検査（はみ出し・文字が輪郭を超える・輪郭が切れる）はブラウザのコンソールで行う。
-  スニペットは `scripts/preview-chara.js` の冒頭コメントにある。
+- `check-chara.js` は破綻（はみ出し・文字が輪郭を超える）だけでなく、**キャラ占有率・
+  吹き出し列の充填率・3案の差分量**も測る。破綻ゼロでも「案の違いが分からない」
+  「キャラが小さい」と評価された 2026-08-22 の反省から、魅力側の指標を検査に入れている。
+- `check-chara.js` は playwright を使う（本番依存ではないので `package.json` には入れていない）。
+  見つからない場合は `PLAYWRIGHT_ROOT=/path/to/playwright node scripts/check-chara.js` で場所を渡す。
+
+#### cqw の基準に注意
+
+`cqw` は **`.pop` 自身ではなく祖先のコンテナ**を見る。`.pop` 自身の `padding` に `cqw` を書くと
+祖先コンテナが無いためビューポート幅に落ち、画面と印刷で余白が変わる（実測: ウィンドウ 1400px で
+`padding:3cqw` が 42px ＝ 紙幅 794px の 5.3% になった）。**コンテナ自身の寸法には `%` を使う。**
+`.pop` の内側で使う `cqw` の基準は紙幅ではなく **`.pop` の内容ボックス幅**（左右 padding 3% なら
+紙幅の 0.94%）。
 
 ## ナレッジ更新
 
