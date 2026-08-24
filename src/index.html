@@ -73,6 +73,15 @@
       <img id="character-preview" class="portrait-thumb" alt="" hidden>
       <div class="hint" style="color:#8a8375">登録済みのキャラを選ぶと、POPの中央に入ります。選ばない場合は商品名を大きく印刷します。</div>
     </div>
+    <div class="field" id="scene-field" hidden>
+      <label>背景の情景（情景マスタ・任意）</label>
+      <div class="portrait-row">
+        <select id="scene-select" class="input"><option value="">なし（描き文字の地のみ）</option></select>
+        <button type="button" class="btn mini ghost" id="btn-scene-new">＋ 商品名から新しく作る</button>
+      </div>
+      <img id="scene-preview" class="portrait-thumb" alt="" hidden>
+      <div class="hint" style="color:#8a8375">畑や里山の風景をキャラの背後に敷きます。選ばない場合も色の地は入ります。</div>
+    </div>
     <div class="btn-row">
       <button class="btn ghost" id="confirm-back">← もどる</button>
       <button class="btn big" id="btn-catches">この内容で3案つくる →</button>
@@ -229,6 +238,31 @@
       <button type="button" class="btn ghost" id="cm-cancel">閉じる</button>
       <button type="button" class="btn ghost" id="cm-generate">🎨 イラストを作る</button>
       <button type="button" class="btn big" id="cm-save" disabled>このキャラで保存</button>
+    </div>
+  </div>
+</div>
+
+<div id="scene-modal" class="modal" hidden>
+  <div class="modal-box">
+    <h3>🏞 商品名から背景の情景を作る</h3>
+    <div class="field"><label>情景の名前（例: 夏の畑。この名前で使い回します）</label><input id="sm-name" class="input"></div>
+    <div class="field"><label>季節（任意）</label>
+      <input id="sm-season" class="input" placeholder="例: 夏 / 秋の里山 / 雪どけの春">
+      <div class="hint">季節を書くと風景の色合いが変わります。空欄でも作れます。</div>
+    </div>
+    <div class="field"><label>画風</label>
+      <div class="ft-btns">
+        <button type="button" class="sm-touch on" data-touch="marker">マーカー</button>
+        <button type="button" class="sm-touch" data-touch="enpitsu">色鉛筆</button>
+        <button type="button" class="sm-touch" data-touch="suisai">水彩</button>
+      </div>
+    </div>
+    <img id="sm-preview" class="portrait-big" alt="" hidden>
+    <div class="hint2">キャラの背後に敷く風景です。文字や吹き出しは AI に描かせず、上半分は空けさせています。<br>同じ名前で保存すると差し替わりますが、前の情景は残るので過去のPOPも再印刷できます。</div>
+    <div class="btn-row">
+      <button type="button" class="btn ghost" id="sm-cancel">閉じる</button>
+      <button type="button" class="btn ghost" id="sm-generate">🎨 情景を作る</button>
+      <button type="button" class="btn big" id="sm-save" disabled>この情景で保存</button>
     </div>
   </div>
 </div>

@@ -145,11 +145,26 @@ function generatePortrait(photo, touch) {
  * 戻り値: { mimeType, base64 }（PNG想定）
  */
 function generateCharacter(name, touch, mood) {
+  return generateImage_(buildCharacterPrompt(name, touch, mood),
+    'AIがイラストを返しませんでした。商品名や雰囲気を変えてお試しください。');
+}
+
+/**
+ * キャラの背後に敷く情景を生成する（参考写真#2「夏の川辺」相当）。
+ * キャラ生成と同じモデル・同じリトライ方針を使うので generateImage_ を共有する。
+ */
+function generateScene(name, touch, season) {
+  return generateImage_(buildScenePrompt(name, touch, season),
+    'AIが情景を返しませんでした。商品名や季節を変えてお試しください。');
+}
+
+/** 画像生成の共通処理（プロンプトだけが違う）。429 は即時中断、それ以外は1回リトライ */
+function generateImage_(prompt, emptyMessage) {
   var c = getConfig_();
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + c.imageModel +
     ':generateContent?key=' + c.apiKey;
   var payload = {
-    contents: [{ parts: [{ text: buildCharacterPrompt(name, touch, mood) }] }],
+    contents: [{ parts: [{ text: prompt }] }],
   };
   var options = {
     method: 'post',
@@ -179,7 +194,7 @@ function generateCharacter(name, touch, mood) {
           return { mimeType: d.mimeType, base64: d.data };
         }
       }
-      throw new Error('AIがイラストを返しませんでした。商品名や雰囲気を変えてお試しください。');
+      throw new Error(emptyMessage);
     } catch (e) {
       lastErr = e;
       if (e.noRetry) throw e;

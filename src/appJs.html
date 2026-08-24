@@ -2,6 +2,7 @@
 function initialState_() {
   return { popType: 'product', fontTheme: 'fude', decoTheme: 'plain', fontScale: 1,
     accent: '', stampPos: 'tr', badge: true, producerFileId: '', characterFileId: '',
+    sceneFileId: '',
     roughSeed: 1,   // 手描き線の乱数シード。3案作成時に確定し内容JSONに保存する
     frame: '', sdeco: '', psize: 'm', ppos: 'l',
     inputText: '', audio: null, fields: null, missing: [], catches: [], selectedIndex: 0, content: null, fromReprint: false };
@@ -101,6 +102,9 @@ function fetchImage_(fileId, kind) {
   if (portraitCache_[fileId]) return Promise.resolve(portraitCache_[fileId]);
   return runServer('api_getPortrait', fileId).then(function (r) {
     var uri = 'data:' + r.mimeType + ';base64,' + r.base64;
+    // 情景は紙面いっぱいに敷く風景なので切り抜かない。切り抜くと空や地面が
+    // 「端に連結したほぼ白」として消え、風景が崩れる
+    if (kind === 'scene') return uri;
     return kind === 'character' ? cutoutCharacterUri_(uri) : cutoutPortraitUri_(uri);
   }).then(function (uri) {
     portraitCache_[fileId] = uri;
@@ -110,6 +114,7 @@ function fetchImage_(fileId, kind) {
 
 function fetchPortrait_(fileId) { return fetchImage_(fileId, 'portrait'); }
 function fetchCharacter_(fileId) { return fetchImage_(fileId, 'character'); }
+function fetchScene_(fileId) { return fetchImage_(fileId, 'scene'); }
 
 /** pendingImages_ の要素をまとめて取得する */
 function fetchPending_(pending) {
@@ -130,6 +135,9 @@ function withPortrait_(content) {
   if (content.characterFileId && portraitCache_[content.characterFileId]) {
     add.キャライラスト = portraitCache_[content.characterFileId];
   }
+  if (content.sceneFileId && portraitCache_[content.sceneFileId]) {
+    add.背景イラスト = portraitCache_[content.sceneFileId];
+  }
   if (!Object.keys(add).length) return content;
   var c = Object.assign({}, content);
   c.fields = Object.assign({}, content.fields, add);
@@ -142,6 +150,7 @@ function pendingImages_(content) {
   return [
     { id: content.producerFileId, kind: 'portrait' },
     { id: content.characterFileId, kind: 'character' },
+    { id: content.sceneFileId, kind: 'scene' },
   ].filter(function (x) { return x.id && !portraitCache_[x.id]; });
 }
 
@@ -233,6 +242,7 @@ function editPop(p) {
   state.ppos = adj.ppos === 'r' ? 'r' : 'l';
   state.producerFileId = content.producerFileId || '';
   state.characterFileId = content.characterFileId || '';
+  state.sceneFileId = content.sceneFileId || '';
   // 保存済みの seed を使う。editPop は requestCatches を通らないので上書きされない
   state.roughSeed = content.roughSeed || 1;
   state.fields = content.fields;
@@ -390,8 +400,10 @@ function renderConfirm() {
   if (state.popType === 'character') {
     document.getElementById('portrait-field').hidden = true;
     syncCharacterUI_();
+    syncSceneUI_();
   } else {
     document.getElementById('character-field').hidden = true;
+    document.getElementById('scene-field').hidden = true;
     syncPortraitUI_();
   }
 }
@@ -515,6 +527,103 @@ document.getElementById('pm-save').addEventListener('click', function () {
         portraitCache_[r.イラストFileID] = uri;
         syncPortraitUI_();
       });
+    })
+    .catch(function (e) { hideLoading(); showError(e.message); });
+});
+
+/* ===== 確認画面: 背景の情景 選択・登録 ===== */
+var scenes_ = null;   // マスタ一覧のキャッシュ（登録時に無効化）
+
+function loadScenes_() {
+  if (scenes_) return Promise.resolve(scenes_);
+  return runServer('api_listScenes').then(function (list) { scenes_ = list; return list; });
+}
+
+function syncSceneUI_() {
+  var field = document.getElementById('scene-field');
+  loadScenes_().then(function (list) {
+    field.hidden = false;
+    var sel = document.getElementById('scene-select');
+    sel.innerHTML = '<option value="">なし（描き文字の地のみ）</option>' + list.map(function (c) {
+      return '<option value="' + escapeHtml(c.イラストFileID) + '">' + escapeHtml(c.名前) + '</option>';
+    }).join('');
+    sel.value = state.sceneFileId || '';
+    // マスタから消えたIDは選択解除する（キャラ選択と同じ扱い）
+    if (sel.value !== (state.sceneFileId || '')) { state.sceneFileId = ''; sel.value = ''; }
+    updateSceneThumb_();
+  }).catch(function () { field.hidden = true; });  // マスタ取得失敗時は行ごと隠して続行
+}
+
+function updateSceneThumb_() {
+  var img = document.getElementById('scene-preview');
+  if (!state.sceneFileId) { img.hidden = true; return; }
+  fetchScene_(state.sceneFileId).then(function (uri) {
+    if (uri && state.sceneFileId) { img.src = uri; img.hidden = false; } else { img.hidden = true; }
+  });
+}
+
+document.getElementById('scene-select').addEventListener('change', function () {
+  state.sceneFileId = this.value;
+  updateSceneThumb_();
+});
+
+/* 登録モーダル */
+var smTouch_ = 'marker';
+var smResult_ = null;  // 生成情景 {mimeType, base64}
+
+document.getElementById('btn-scene-new').addEventListener('click', function () {
+  smResult_ = null;
+  var nameEl = document.querySelector('[data-field="商品名"]');
+  document.getElementById('sm-name').value = nameEl ? nameEl.value.trim() : '';
+  document.getElementById('sm-season').value = '';
+  document.getElementById('sm-preview').hidden = true;
+  document.getElementById('sm-save').disabled = true;
+  document.getElementById('scene-modal').hidden = false;
+});
+document.getElementById('sm-cancel').addEventListener('click', function () {
+  document.getElementById('scene-modal').hidden = true;
+});
+document.querySelectorAll('.sm-touch').forEach(function (b) {
+  b.addEventListener('click', function () {
+    smTouch_ = b.getAttribute('data-touch');
+    document.querySelectorAll('.sm-touch').forEach(function (x) { x.classList.toggle('on', x === b); });
+  });
+});
+
+document.getElementById('sm-generate').addEventListener('click', function () {
+  var name = document.getElementById('sm-name').value.trim();
+  if (!name) { showError('情景にする商品名を入れてください。'); return; }
+  showLoading('情景を描いています…（30秒ほどかかることがあります）');
+  runServer('api_generateScene',
+    { 名前: name, 画風: smTouch_, 季節: document.getElementById('sm-season').value.trim() })
+    .then(function (r) {
+      hideLoading();
+      smResult_ = r;
+      var img = document.getElementById('sm-preview');
+      img.src = 'data:' + r.mimeType + ';base64,' + r.base64;
+      img.hidden = false;
+      document.getElementById('sm-save').disabled = false;
+    })
+    .catch(function (e) { hideLoading(); showError(e.message); });
+});
+
+document.getElementById('sm-save').addEventListener('click', function () {
+  var name = document.getElementById('sm-name').value.trim();
+  if (!name) { showError('情景の名前を入れてください。'); return; }
+  if (!smResult_) return;
+  showLoading('保存しています…');
+  var result = smResult_;
+  runServer('api_saveScene', { 名前: name, 画風: smTouch_,
+    季節: document.getElementById('sm-season').value.trim(),
+    mimeType: result.mimeType, base64: result.base64 })
+    .then(function (r) {
+      hideLoading();
+      scenes_ = null;  // マスタを次回再取得
+      state.sceneFileId = r.イラストFileID;
+      document.getElementById('scene-modal').hidden = true;
+      // 情景は切り抜かないので、そのままキャッシュに入れる
+      portraitCache_[r.イラストFileID] = 'data:' + result.mimeType + ';base64,' + result.base64;
+      syncSceneUI_();
     })
     .catch(function (e) { hideLoading(); showError(e.message); });
 });
@@ -729,6 +838,7 @@ function contentFor_(i) {
       frame: state.frame, sdeco: state.sdeco, psize: state.psize, ppos: state.ppos },
     producerFileId: state.producerFileId || '',
     characterFileId: state.characterFileId || '',
+    sceneFileId: state.sceneFileId || '',
     roughSeed: state.roughSeed,
     catch: c.キャッチ, catchAngle: c.切り口,
     fields: state.fields,

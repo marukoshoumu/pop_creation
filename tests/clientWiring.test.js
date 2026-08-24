@@ -85,6 +85,7 @@ test('クライアント: contentFor_ が character の content を正しい形�
   const ctx = loadClientScope();
   ctx.state.popType = 'character';
   ctx.state.characterFileId = 'CHR-FILE';
+  ctx.state.sceneFileId = 'SCN-FILE';
   ctx.state.roughSeed = 4242;
   ctx.state.fields = { 商品名: '幸水梨', 吹き出し: ['あまい!'] };
   ctx.state.catches = [{ キャッチ: 'シャリッ!', 切り口: '食感' }];
@@ -92,6 +93,7 @@ test('クライアント: contentFor_ が character の content を正しい形�
   assert.strictEqual(c.type, 'character', '種別キーは type（popType ではない）');
   assert.strictEqual(c.variant, 'c1');
   assert.strictEqual(c.characterFileId, 'CHR-FILE');
+  assert.strictEqual(c.sceneFileId, 'SCN-FILE', '情景の fileId が content に入っていない');
   assert.strictEqual(c.roughSeed, 4242);
   assert.strictEqual(c.catch, 'シャリッ!');
   assert.ok(c.fields, '商品名などは fields 配下（restoreContent_ が fields を必須にしている）');
@@ -107,13 +109,16 @@ test('クライアント: contentFor_ は3案で c1/c2/c3 を割り当てる', (
   assert.deepStrictEqual([0, 1, 2].map((i) => ctx.contentFor_(i).variant), ['c1', 'c2', 'c3']);
 });
 
-test('クライアント: withPortrait_ が似顔絵とキャラを別のフィールドに注入する', () => {
+test('クライアント: withPortrait_ が似顔絵・キャラ・情景を別のフィールドに注入する', () => {
   const ctx = loadClientScope();
   ctx.portraitCache_['P'] = 'data:image/png;base64,PPP';
   ctx.portraitCache_['C'] = 'data:image/png;base64,CCC';
-  const out = ctx.withPortrait_({ type: 'character', producerFileId: 'P', characterFileId: 'C', fields: {} });
+  ctx.portraitCache_['S'] = 'data:image/png;base64,SSS';
+  const out = ctx.withPortrait_({ type: 'character', producerFileId: 'P', characterFileId: 'C',
+    sceneFileId: 'S', fields: {} });
   assert.strictEqual(out.fields.生産者イラスト, 'data:image/png;base64,PPP');
   assert.strictEqual(out.fields.キャライラスト, 'data:image/png;base64,CCC');
+  assert.strictEqual(out.fields.背景イラスト, 'data:image/png;base64,SSS');
   // キャッシュに無いものは注入しない（元の content をそのまま返す）
   const miss = { type: 'character', characterFileId: 'NOPE', fields: {} };
   assert.strictEqual(ctx.withPortrait_(miss), miss);
@@ -127,8 +132,8 @@ test('クライアント: pendingImages_ が未取得の似顔絵とキャラを
     plain(ctx.pendingImages_({ producerFileId: 'HAVE', characterFileId: 'NEED' })),
     [{ id: 'NEED', kind: 'character' }]);
   assert.deepStrictEqual(
-    plain(ctx.pendingImages_({ producerFileId: 'N1', characterFileId: 'N2' })),
-    [{ id: 'N1', kind: 'portrait' }, { id: 'N2', kind: 'character' }]);
+    plain(ctx.pendingImages_({ producerFileId: 'N1', characterFileId: 'N2', sceneFileId: 'N3' })),
+    [{ id: 'N1', kind: 'portrait' }, { id: 'N2', kind: 'character' }, { id: 'N3', kind: 'scene' }]);
   assert.deepStrictEqual(plain(ctx.pendingImages_({})), []);
   assert.deepStrictEqual(plain(ctx.pendingImages_(null)), []);
 });
@@ -193,9 +198,18 @@ test('クライアント: popRecord_ が種別ごとに正しい 種別/サイ�
   assert.strictEqual(c.商品名, '幸水梨', 'character で f.主題 を見ると undefined になる');
 });
 
+test('クライアント: 情景は切り抜かない（風景の空や地面が消える）', () => {
+  const ctx = loadClientScope();
+  // fetchImage_ の kind 分岐で scene だけ cutout を通さないこと。
+  // 通すと端に連結した「ほぼ白」の空や地面が透明化されて風景が崩れる
+  const src = ctx.fetchImage_.toString();
+  assert.ok(/kind === 'scene'/.test(src), '情景を切り抜きから外す分岐がない');
+});
+
 test('クライアント: state の初期値に characterFileId と roughSeed がある', () => {
   const ctx = loadClientScope();
   assert.strictEqual(ctx.state.characterFileId, '');
+  assert.strictEqual(ctx.state.sceneFileId, '', '情景の初期値がない');
   assert.strictEqual(typeof ctx.state.roughSeed, 'number');
 });
 

@@ -41,8 +41,10 @@ test('サーバー側: キャラクター型に必要なシンボルがすべて
     'validateCharacterFields', 'EXTRACT_SCHEMA_CHARACTER',
     'buildCharacterExtractPrompt', 'buildCharacterPrompt', 'CHARACTER_TOUCHES',
     'listCharacters', 'saveCharacter', 'generateCharacter',
+    'listScenes', 'saveScene', 'generateScene',
     'CHARACTERS_SHEET', 'CHARACTERS_HEADERS',
     'api_listCharacters', 'api_generateCharacter', 'api_saveCharacter',
+    'api_listScenes', 'api_generateScene', 'api_saveScene',
   ].forEach((name) => {
     assert.notStrictEqual(typeof ctx[name], 'undefined', name + ' が未定義');
   });
@@ -69,6 +71,19 @@ test('サーバー側: api_generateCharacter は商品名が空なら弾く', ()
   [undefined, {}, { 名前: '' }, { 名前: '   ' }].forEach((req) => {
     assert.throws(() => ctx.api_generateCharacter(req), /商品名/, JSON.stringify(req));
   });
+});
+
+test('サーバー側: api_generateScene は商品名が空なら弾く', () => {
+  const ctx = loadServerScope();
+  [undefined, {}, { 名前: '' }, { 名前: '   ' }].forEach((req) => {
+    assert.throws(() => ctx.api_generateScene(req), /商品名/, JSON.stringify(req));
+  });
+});
+
+test('サーバー側: api_saveScene は名前・画像が欠けたら弾く', () => {
+  const ctx = loadServerScope();
+  assert.throws(() => ctx.api_saveScene({ base64: 'AAA' }), /名前/);
+  assert.throws(() => ctx.api_saveScene({ 名前: '夏の畑' }), /情景/);
 });
 
 test('サーバー側: api_saveCharacter は名前・画像が欠けたら弾く', () => {

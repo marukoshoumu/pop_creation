@@ -172,6 +172,35 @@ test('buildCharacterPrompt: 商品名・画風・文字禁止・輪郭線が入�
   assert.ok(/影・グラデーション/.test(s), '背景に影やグラデーションを描かせない指示がない');
 });
 
+test('buildCharacterPrompt: 商品と融合した姿を最優先で指示する', () => {
+  // 「擬人化」だけでは人型のキャラが出て商品に見えない
+  // （2026-08-23 の実機で「なし」が緑髪の女の子になり、梨に見えなかった）
+  const s = p.buildCharacterPrompt('とうもろこし', 'marker', '');
+  assert.ok(/商品そのものが体または頭/.test(s), '商品と融合させる指示がない');
+  assert.ok(/人間に商品を持たせるのではなく/.test(s), '人型になるのを禁じていない');
+  assert.ok(s.includes('とうもろこし'), '商品名が入っていない');
+  assert.ok(/濃い色/.test(s), '塗りを濃くする指示がない（淡いと紙に溶ける）');
+});
+
+test('buildScenePrompt: 上半分を空けさせ、文字とキャラを描かせない', () => {
+  const s = p.buildScenePrompt('とうもろこし', 'suisai', '夏');
+  assert.ok(s.includes('とうもろこし'));
+  assert.ok(s.includes('夏'), '季節が入っていない');
+  assert.ok(/上半分/.test(s), '上半分を空ける指示がない（文字が読めなくなる）');
+  assert.ok(/中央/.test(s), '中央を空ける指示がない（キャラを重ねる）');
+  assert.ok(/文字・数字・ロゴ・吹き出し・人物・キャラクター/.test(s),
+    '文字やキャラを描かせない指示がない');
+  assert.ok(s.includes('水彩'), '画風が反映されていない');
+});
+
+test('buildScenePrompt: 季節が空なら季節の行を出さない', () => {
+  assert.ok(!p.buildScenePrompt('梨', 'marker', '').includes('季節'));
+});
+
+test('buildScenePrompt: 不正な画風は marker にフォールバック', () => {
+  assert.strictEqual(p.buildScenePrompt('梨', 'xxx', ''), p.buildScenePrompt('梨', 'marker', ''));
+});
+
 test('buildCharacterPrompt: 不正な画風は marker にフォールバック', () => {
   assert.strictEqual(p.buildCharacterPrompt('梨', 'xxx', ''), p.buildCharacterPrompt('梨', 'marker', ''));
   assert.strictEqual(p.buildCharacterPrompt('梨', undefined, ''), p.buildCharacterPrompt('梨', 'marker', ''));

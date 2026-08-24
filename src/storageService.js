@@ -206,6 +206,70 @@ function saveCharacter(rec) {
   }
 }
 
+/* ===== 情景マスタ（キャラの背後に敷く風景の使い回し）=====
+ * キャラマスタと同型。情景は季節と作物で決まり複数POPで使い回すため、
+ * 作り直しでも旧画像は残す（過去POPの再印刷を守る）。
+ */
+var SCENES_SHEET = '情景マスタ';
+var SCENES_HEADERS = ['ID', '名前', 'イラストFileID', '画風', '季節', '作成日時'];
+
+function ensureScenesSheet_() {
+  var ss = getSpreadsheet_();
+  var s = ss.getSheetByName(SCENES_SHEET);
+  if (!s) {
+    s = ss.insertSheet(SCENES_SHEET);
+    s.getRange(1, 1, 1, SCENES_HEADERS.length).setValues([SCENES_HEADERS]);
+  }
+  return s;
+}
+
+function listScenes() {
+  var s = ensureScenesSheet_();
+  var last = s.getLastRow();
+  if (last <= 1) return [];
+  return s.getRange(2, 1, last - 1, SCENES_HEADERS.length).getValues()
+    .map(function (r) {
+      return {
+        ID: String(r[0]), 名前: String(r[1]), イラストFileID: String(r[2]),
+        画風: String(r[3]), 季節: String(r[4]),
+      };
+    })
+    .filter(function (c) { return c.名前 && c.イラストFileID; });
+}
+
+/** 情景PNGを Drive に保存してマスタ行を追加。同名は行を上書きするが旧画像は残す */
+function saveScene(rec) {
+  var folder = DriveApp.getFolderById(getConfig_().driveFolderId);
+  var bytes = Utilities.base64Decode(rec.base64);
+  var blob = Utilities.newBlob(bytes, rec.mimeType || 'image/png',
+    'scene-' + rec.名前 + '-' + Date.now() + '.png');
+  var fileId = folder.createFile(blob).getId();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var s = ensureScenesSheet_();
+    var last = s.getLastRow();
+    if (last > 1) {
+      var rows = s.getRange(2, 1, last - 1, SCENES_HEADERS.length).getValues();
+      for (var i = 0; i < rows.length; i++) {
+        if (String(rows[i][1]) === rec.名前) {  // 同名は上書き（旧ファイルは残す）
+          s.getRange(i + 2, 3, 1, 4)
+            .setValues([[fileId, rec.画風 || 'marker', rec.季節 || '', new Date()]]);
+          return { ID: String(rows[i][0]), イラストFileID: fileId };
+        }
+      }
+    }
+    var id = 'SCN-' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyyMMddHHmmss');
+    s.appendRow([id, rec.名前, fileId, rec.画風 || 'marker', rec.季節 || '', new Date()]);
+    return { ID: id, イラストFileID: fileId };
+  } catch (e) {
+    try { DriveApp.getFileById(fileId).setTrashed(true); } catch (e2) { Logger.log('孤児情景削除失敗: ' + e2.message); }
+    throw e;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /** イラストを base64 で返す（POP描画用）。アプリのDriveフォルダ内のファイルのみ許可 */
 function getPortraitData(fileId) {
   var file = DriveApp.getFileById(fileId);

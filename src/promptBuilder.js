@@ -226,7 +226,16 @@ function buildCharacterPrompt(name, touch, mood) {
   var style = CHARACTER_TOUCHES[touch] || CHARACTER_TOUCHES.marker;
   var lines = [
     '「' + String(name || '') + '」を擬人化したキャラクターイラストを1体描いてください。産直売り場の手作りPOPに載せます。',
+    // ここが最重要。「擬人化」だけでは人型のキャラが出て商品に見えない
+    // （2026-08-23 の実機では「なし」が緑髪の女の子になり、梨に見えなかった）。
+    // 参考写真は梨が女の子の頭に、とうもろこしが紳士の胴体になっている＝商品と融合している
+    '最重要: 商品そのものが体または頭になっている姿にしてください。' +
+      'ひと目で「' + String(name || '') + '」だと分かることが最優先です。' +
+      '人間に商品を持たせるのではなく、商品自身に手足と顔が付いた姿にしてください。',
+    '商品の色・形・質感（表面の粒や皮の模様など）をはっきり残してください。',
     'スタイル: ' + style + '。はっきりした黒い輪郭線。',
+    // 淡い色は紙に載ると溶ける。参考写真は塗りが濃く、色面積が紙面の26〜50%を占める
+    '塗りは淡くせず、はっきりした濃い色で塗ってください。白や薄いパステルで大きな面を塗らないこと。',
     // 背景は「白」ではなく「純白」と書く。クライアントの切り抜きは端から
     // フラッドフィルで RGB 全チャンネル 235 以上だけを透明にするため、
     // クリーム色や影・グラデーションが入ると背景が残り、キャラが余白ごと縮んで出る
@@ -236,6 +245,39 @@ function buildCharacterPrompt(name, touch, mood) {
     '重要: 文字・数字・ロゴ・吹き出し・署名・透かしは一切描かないでください。イラストのみ。',
   ];
   if (mood) lines.splice(1, 0, 'キャラクターの雰囲気: ' + mood);
+  return lines.join('\n');
+}
+
+/* 情景の画風。キャラの画風（CHARACTER_TOUCHES）と揃える */
+var SCENE_TOUCHES = {
+  marker: 'カラーマーカーで塗った手描き風',
+  enpitsu: 'あたたかみのある色鉛筆画',
+  suisai: 'やわらかい水彩画',
+};
+
+/**
+ * キャラの背後に敷く情景の生成プロンプト（参考写真#2「夏の川辺」相当）。
+ *
+ * A4 全面を AI 画像にすると約124dpi で、線画や文字なら明確に甘い。
+ * だが柔らかい情景なら写真が150dpiで許容されるのと同じ理屈で破綻は目立たない。
+ * 線画（吹き出しの輪郭・木の幹）と文字は SVG/HTML のまま描くので、
+ * AI に任せるのは「情景の下地」だけに絞る。
+ *
+ * 上半分に文字と吹き出しが乗るので、情景の主役は下半分に置かせる。
+ */
+function buildScenePrompt(name, touch, season) {
+  var style = SCENE_TOUCHES[touch] || SCENE_TOUCHES.marker;
+  var lines = [
+    '産直売り場の手作りPOPの背景に敷く情景イラストを描いてください。',
+    'スタイル: ' + style + '。やわらかく素朴な絵柄。',
+    '題材: 「' + String(name || '') + '」が育つ畑や里山の風景' +
+      (season ? '（季節は' + season + '）' : '') + '。',
+    // 上半分は文字と吹き出しが乗るので空けさせる。空けないと文字が読めなくなる
+    '構図: 縦長。画面の上半分は空や遠景だけにして、木立・作物・地面などの細かい要素は下半分に置いてください。',
+    '画面の中央は主役のキャラクターを重ねるので、目を引く要素を中央に置かないでください。',
+    '色は淡くしすぎず、はっきりした色で塗ってください。',
+    '重要: 文字・数字・ロゴ・吹き出し・人物・キャラクターは一切描かないでください。風景のみ。',
+  ];
   return lines.join('\n');
 }
 
@@ -258,7 +300,7 @@ function buildGeminiRequest(opts) {
 if (typeof module !== 'undefined') {
   module.exports = {
     buildExtractPrompt, buildCatchesPrompt, buildGeminiRequest, buildPortraitPrompt,
-    buildCharacterExtractPrompt, buildCharacterPrompt,
+    buildCharacterExtractPrompt, buildCharacterPrompt, buildScenePrompt, SCENE_TOUCHES,
     EXTRACT_SCHEMA_PRODUCT, EXTRACT_SCHEMA_EXPLAIN, EXTRACT_SCHEMA_CHARACTER, CATCHES_SCHEMA,
   };
 }

@@ -111,6 +111,28 @@ function api_saveCharacter(req) {
   });
 }
 
+/* ===== 情景マスタ（キャラの背後の風景） ===== */
+
+function api_listScenes() {
+  return listScenes();
+}
+
+function api_generateScene(req) {
+  var name = String((req && req.名前) || '').trim();
+  if (!name) throw new Error('情景にする商品名を入れてください。');
+  return generateScene(name, req.画風, String((req && req.季節) || '').trim());
+}
+
+function api_saveScene(req) {
+  var name = String((req && req.名前) || '').trim();
+  if (!name) throw new Error('情景の名前を入れてください。');
+  if (!req.base64) throw new Error('保存する情景がありません。');
+  return saveScene({
+    名前: name, 画風: req.画風, 季節: String(req.季節 || '').trim(),
+    mimeType: req.mimeType, base64: req.base64,
+  });
+}
+
 /** POP描画用にイラストを base64 で返す */
 function api_getPortrait(fileId) {
   if (!fileId) throw new Error('イラストが指定されていません。');

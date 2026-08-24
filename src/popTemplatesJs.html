@@ -397,118 +397,163 @@ function renderExplain_(c) {
 /* ===== キャラクター型（A4） ===== */
 /* variant → 吹き出しの輪郭。c1=参考写真#1 相当 / c3=木の幹枠（参考写真#3 相当） */
 var CHARACTER_SHAPES = { c1: 'cloud', c2: 'rough', c3: 'round' };
-/* この文字数以上は縮小して収める（validation で19字以上は除外済み） */
-var BUBBLE_LONG_LEN = 13;
 /* 吹き出しごとに輪郭を変えるための seed オフセット（互いに素な奇数） */
 var BUBBLE_SEED_STEP = 977;
 
-/**
- * 袋文字の見出しサイズ。nowrap なので字数が多いと横にはみ出す
- * （2026-07-09 に商品型の .name.long で踏んだのと同じ罠）。
- * 字数から上限を計算して 86cqw に収める（残りは袋文字のフチの逃げ）。
+/* ===== 紙面の座標系 =====
+ * 単位は cqw。.chara の padding を 0 にしてあるので **1cqw = 紙幅の1%** で固定される
+ * （padding を入れると cqw の基準が内容ボックスになり、variant ごとに縮尺が変わって
+ *  座標が破綻する。2026-08-23 に padding 3% / 7.5% で実際に踏んだ）。
+ * A4 は 100 × 141.4cqw。
  */
-/* 上限は字数で変える。「なし」のような短い名前を 14cqw に抑えると
-   紙面の28%しか埋まらず、POPの定石「一番伝えたい情報を大きく」に反する */
-var CHARA_MAIN_SHORT_LEN = 4;   // ここまでを「短い商品名」とする
-var CHARA_MAIN_CQW = 22;             // 5文字以上
-var CHARA_MAIN_CQW_SHORT = 34;       // 4文字以下は思い切って大きく
-/* キャラ無しは見出しが主役になるのでさらに大きく取る */
-var CHARA_MAIN_CQW_NOFIG = 30;
-var CHARA_MAIN_CQW_NOFIG_SHORT = 42;
-var CHARA_MAIN_FIT_CQW = 88;
+var PAPER_W = 100, PAPER_H = 141.4;
 
-function charaMainStyle_(name, hasFig) {
-  var n = Math.max(1, String(name || '').length);
-  var short = n <= CHARA_MAIN_SHORT_LEN;
-  var cap = hasFig
-    ? (short ? CHARA_MAIN_CQW_SHORT : CHARA_MAIN_CQW)
-    : (short ? CHARA_MAIN_CQW_NOFIG_SHORT : CHARA_MAIN_CQW_NOFIG);
-  var size = Math.min(cap, CHARA_MAIN_FIT_CQW / n);
-  // 切り上げると 字数×サイズ が上限を超えるので必ず切り捨てる
-  return ' style="font-size:calc(' + (Math.floor(size * 10) / 10) + 'cqw * var(--fs,1))"';
+/* 参考写真の構造を測って決めた帯の割り当て（2026-08-24）。
+ *   上帯   y 2〜27  … 前置き＋強調句（中央・幅は狭い）／左右の角に吹き出し
+ *   題字帯 y 27〜50 … 商品名の袋文字（ここだけ全幅を使う）
+ *   リング y 50〜   … キャラと残りの吹き出し
+ *   下段   最下 26  … ひとこと・価格（無ければリングに回す）
+ * 参考写真#1 は上部の角に吹き出しを置き、その間にキャッチと題字を挟んでいる。
+ * 題字を全幅で置くと角の吹き出しと必ず衝突するので、上帯だけ幅を狭める。
+ */
+var CHARA_LEAD_TOP = 2.5;
+var CHARA_TITLE_TOP = 27;
+var CHARA_RING_TOP = 50;
+var CHARA_RING_BOTTOM = 138;
+var CHARA_FOOT_H = 26;
+
+/* 吹き出しの階層。参考写真は主・副・小で大きさが3倍近く開く。
+ * 均等に置くと（実測で大きさ比1.4倍）どれも目に留まらない。 */
+var BUBBLE_TIER_SCALE = { main: 1, sub: 0.84, small: 0.72 };
+
+/**
+ * 案ごとのスロット表。cx/cy は中心、w/h は箱の寸法、rot は傾き（度）。
+ * すべて「下段なし」を基準に置き、下段があるときは charaSlots_ が縦に詰める。
+ *
+ * グリッドをやめて絶対配置にしたのは、参考写真が手描きのコラージュで
+ * 「不均一・重なり・回転」で成り立っており、CSS Grid が強制する
+ * 「均等・軸整列・非重複」とは器が違うため（2026-08-24 の実機評価「置いただけ」）。
+ * スロットは固定寸法で、文字は既存の楕円フィッタでスロットに収めるので、
+ * グリッドが担っていた「紙面外に出ない」保証はそのまま残る。
+ */
+/**
+ * 案ごとの配置仕様。
+ *   top  … 上帯の左右の角に置く固定スロット（キャッチを挟む。参考写真#1 の構造）
+ *   cols … リングの列。件数を列に振り、帯の中で等間隔に配る
+ *   band … リングの上端・下端（下段があるときは charaSlots_ が詰める）
+ *
+ * 固定のスロット表をやめて「配る」方式にしたのは、4件のときに表の先頭4つを使うと
+ * 紙面の下半分が丸ごと空くため。件数に応じて等間隔に配れば、どの件数でも散る。
+ */
+var CHARA_RING_SPEC = {
+  /* c1: キャラ中央・吹き出しは左右2列（参考写真#1 梨ちゃん相当） */
+  c1: {
+    top: [{ cx: 17, cy: 15, w: 26, h: 24 }, { cx: 83, cy: 15, w: 26, h: 24 }],
+    cols: [{ cx: 16, w: 28 }, { cx: 84, w: 28 }], minCols: 2,
+    band: [58, 134], rowH: 23,
+  },
+  /* c2: 情景の中に立つ。吹き出しは紙の縁へ寄せ、中央はキャラと情景に明け渡す */
+  c2: {
+    top: [{ cx: 17, cy: 14, w: 26, h: 22 }, { cx: 83, cy: 15, w: 26, h: 22 }],
+    cols: [{ cx: 15, w: 28 }, { cx: 85, w: 28 }], minCols: 2,
+    band: [56, 132], rowH: 21,
+  },
+  /* c3: キャラ左寄せ・吹き出しは右に縦積み（参考写真#3 とうもろこし紳士相当） */
+  c3: {
+    top: [{ cx: 17, cy: 15, w: 26, h: 22 }, { cx: 83, cy: 15, w: 26, h: 22 }],
+    cols: [{ cx: 76, w: 38 }, { cx: 17, w: 26 }], minCols: 1,
+    band: [56, 134], rowH: 25,
+  },
+};
+
+/* キャラの置き場所（案ごと）。cx/cy は中心、w/h は最大の入る枠。
+   参考写真のキャラは紙幅の35〜45%あり、我々の 29.7% では小さすぎた */
+var CHARA_FIG_BOX = {
+  c1: { cx: 50, cy: 96, w: 48, h: 84 },
+  c2: { cx: 50, cy: 94, w: 58, h: 88 },
+  c3: { cx: 30, cy: 94, w: 52, h: 86 },
+};
+
+/* 位置と傾きの揺らぎ。すべて軸に揃うと「置いただけ」に見えるので seed で崩す */
+var SLOT_JITTER_X = 3.5;
+var SLOT_JITTER_Y = 2.5;
+var SLOT_ROT = 3.4;
+/* 紙の端から最低これだけ内側に置く。吹き出しの外側に出す飾り（-2.2cqw ＋ 字の大きさ）が
+   紙面外で切れないための逃げ。揺らぎで端に寄っても切れないよう、ここで必ず挟む */
+var SLOT_EDGE_CQW = 5;
+/* 行の高さの下限。これを割ると長文が輪郭に収まらなくなる（実測で決めた） */
+var MIN_ROW_H = 13;
+
+/** スロットを紙面内に収める。揺らぎを掛けたあとに必ず通す */
+function clampSlotX_(cx, w) {
+  var half = w / 2;
+  var lo = SLOT_EDGE_CQW + half, hi = PAPER_W - SLOT_EDGE_CQW - half;
+  if (lo > hi) return PAPER_W / 2;
+  return Math.min(hi, Math.max(lo, cx));
 }
 
-/* ===== 本体グリッドの寸法 =====
- * 単位は cqw。cqw の基準は「紙幅」ではなく .pop の**内容ボックス幅**なので、
- * 左右 padding 3% の c1/c2 では 1cqw = 紙幅の 0.94%、padding 7.5% の c3 では 0.85% になる。
- * ここを紙幅基準と取り違えると列幅も吹き出しの縦横比もずれる。
- *
- * A4実寸で実測した各段の高さ（cqw・2026-08-23）:
- *   c1/c2 … 見出し 23.9 / 本体 94.7 / 下段 24.0
- *   c3    … 見出し 24.0 / 本体 109.8 / 下段 24.0（内容ボックスが狭いぶん cqw 値は大きく出る）
- * 見出しと下段は文字数で上下するので代表値。実際の充填は scripts/check-chara.js で測る。
- * 実測より少しだけ小さく取る。大きく取ると --bmax の合計が列を超えて flex が縮め、
- * 箱の縦横比が輪郭 SVG の viewBox とずれる（小さめなら箱は --bmax ちょうどに収まる）。
- */
-var CHARA_BODY_CQW = 94;         // c1 / c2 の本体の高さ
-var CHARA_BODY_C3_CQW = 109;     // c3 の本体の高さ
-var CHARA_BODY_GAP_CQW = 2;      // 吹き出し同士の縦の間隔
-var CHARA_COL_GAP_CQW = 1;       // グリッドの列間
-/* .chara-body の padding 1.4cqw ×2 を引いた内寸（.chara の padding は cqw の基準側に入る） */
-var CHARA_INNER_CQW = 97.2;
-
-/* 吹き出しは幅のこの倍より縦長にしない。細長い短冊になると文字が読みにくい */
-var CHARA_BUBBLE_RATIO_MAX = 2;
-
-/* c1（左右）: 吹き出し列の幅。2件以下は列を細くしてキャラに幅を回す */
-var CHARA_C1_SIDE_CQW = 25;
-var CHARA_C1_SIDE_FEW_CQW = 20;
-var CHARA_C1_FEW_COUNT = 2;
-/* c2（上帯＋キャラ大）: 帯の高さの上限と、帯の吹き出し1枚の高さの上限 */
-var CHARA_C2_BAND_CQW = 36;
-var CHARA_C2_BUBBLE_CQW = 21;
-/* 生産者のひとこと（下段の吹き出し）。CSS 側も同じ寸法で固定する。
-   高さを内容任せにすると輪郭の縦横比が毎回変わって viewBox を合わせられず、
-   本体の高さも動くので吹き出しの寸法計算まで崩れる（4行のひとことで実際に破綻した）。
-   輪郭は variant によらず cloud を使う。ひとことは20字を超える長文になり、
-   内側に食い込む rough では 30cqw の高さを取っても最小サイズすら入らない */
-var CHARA_QUOTE_W_CQW = 40;
-var CHARA_QUOTE_H_CQW = 24;
-var CHARA_QUOTE_SHAPE = 'cloud';
-/* c3（左寄せ）: 右の吹き出し列の幅。件数が多いときは列を広げて高さを稼ぐ */
-var CHARA_C3_SIDE_CQW = 34;
-var CHARA_C3_SIDE_WIDE_CQW = 40;
-var CHARA_C3_WIDE_COUNT = 5;
-
 /**
- * variant と吹き出し件数から本体グリッドの寸法を決める。
- *
- * 3案はレイアウトそのものを変える（設計書 §4.5 の「輪郭の形だけ変える軽量 variant」は
- * 実機の3案プレビューで差が視認できず、2026-08-22 のフィードバックで却下された）。
- *   c1 = キャラ中央・吹き出し左右2列 / c2 = 吹き出しは上部の帯・キャラを下に大きく /
- *   c3 = キャラ左寄せ・吹き出しは右1列
- *
- * 返す width/height は吹き出し1枚の箱の寸法で、輪郭 SVG の viewBox と線幅の基準になる。
- * 高さは「列を埋めきる値」と「幅×比の上限」の小さい方。前者だけだと件数が少ないときに
- * 短冊が伸び、後者だけだと列の下が空く。
+ * 案・件数・下段の有無からスロットを配る。
+ * 先頭2件は上帯の角（参考写真の構造）、残りをリングの列に等間隔で配る。
+ * 傾きと位置の揺らぎは seed 固定なので、再印刷しても同じ紙面になる。
  */
-function charaLayout_(variant, count, hasFig) {
+function charaSlots_(variant, count, hasFoot, seed, ringTop) {
+  var spec = CHARA_RING_SPEC[variant] || CHARA_RING_SPEC.c1;
   var n = Math.max(0, Math.floor(Number(count)) || 0);
-  /** 列を埋めきる高さと「幅×比の上限」の小さい方。前者だけだと件数が少ないときに
-      短冊が伸び、後者だけだと列の下が空く */
-  function fit(avail, rows, width) {
-    return Math.min((avail - (rows - 1) * CHARA_BODY_GAP_CQW) / rows,
-      width * CHARA_BUBBLE_RATIO_MAX);
+  var rnd = bubbleRand_(Math.abs(Math.floor(Number(seed))) || 1);
+  var out = [];
+  var nTop = Math.min(n, spec.top.length);
+  for (var i = 0; i < nTop; i++) {
+    var tp = spec.top[i];
+    out.push({ cx: bubbleFmt_(clampSlotX_(tp.cx, tp.w)), cy: tp.cy, w: tp.w, h: tp.h,
+      rot: bubbleFmt_((rnd() - 0.5) * 2 * SLOT_ROT), tier: i === 0 ? 'main' : 'sub' });
   }
-  if (variant === 'c2') {
-    var rows = Math.max(1, Math.ceil(n / 2));
-    var w2 = (CHARA_INNER_CQW - CHARA_COL_GAP_CQW) / 2;
-    // キャラが無い案では帯が本体を全部使う。帯の上限のままだと 8件×長文で
-    // 吹き出しが 7cqw まで潰れ、文字が輪郭を突き抜ける（実測で確認）
-    var band = hasFig ? CHARA_C2_BAND_CQW : CHARA_BODY_CQW;
-    var h2 = hasFig
-      ? Math.min(fit(band, rows, w2), CHARA_C2_BUBBLE_CQW)
-      : fit(band, rows, w2);
-    return { side: 0, width: w2, height: h2 };
+  var rest = n - nTop;
+  if (rest > 0) {
+    var bottom = hasFoot === false ? spec.band[1] : spec.band[1] - CHARA_FOOT_H;
+    // 上端は題字の実高から決める。固定値だと短い商品名では題字に被り、
+    // 長い商品名では題字とリングの間に帯状の空白が残る（実測で 17cqw 空いた）
+    var top = Number(ringTop) > 0 ? Number(ringTop) : spec.band[0];
+    /* 列数は件数から決める。1列に詰めると行の高さが潰れて文字が入らなくなる
+       （c3 の8件で行が 7.2cqw になり、17字が輪郭から溢れた）。
+       行が MIN_ROW_H を保てる最小の列数を使う。仕様の列は優先順に並べてあり、
+       minCols で案としての下限を決める（c1/c2 は左右対称が案の骨格なので常に2列、
+       c3 は右1列が骨格で、件数が増えたときだけ左の細い列を足す） */
+    var minCols = spec.minCols || spec.cols.length;
+    var cols = spec.cols.length;
+    for (var k = minCols; k <= spec.cols.length; k++) {
+      var rh = Math.min(spec.rowH, (bottom - top) / Math.ceil(rest / k) - 1.5);
+      if (rh >= MIN_ROW_H) { cols = k; break; }
+    }
+    // 列ごとの行数。左から順に1件ずつ振るので差は最大1
+    var per = [];
+    for (var ci = 0; ci < cols; ci++) per.push(Math.floor(rest / cols) + (ci < rest % cols ? 1 : 0));
+    var maxRows = Math.max.apply(null, per);
+    // 行の高さは帯を行数で割る。ただし箱が細長くならないよう rowH で上限を掛ける
+    var rowH = Math.min(spec.rowH, (bottom - top) / maxRows - 1.5);
+    // 行間。縦の揺らぎはこの半分までに抑える。行間を超えて揺らすと隣の行と重なる
+    var rowGap = maxRows > 1 ? (bottom - top - maxRows * rowH) / (maxRows - 1) : 0;
+    var jy = Math.max(0, Math.min(SLOT_JITTER_Y, rowGap / 2 - 0.5));
+    for (var c2 = 0; c2 < cols; c2++) {
+      var rows = per[c2];
+      for (var r = 0; r < rows; r++) {
+        // 帯の中で等間隔。1件なら少し上寄り（真ん中だと上下に大きな空きが残る）
+        var cy = rows === 1 ? top + (bottom - top) * 0.38
+          : top + rowH / 2 + ((bottom - top - rowH) * r) / (rows - 1);
+        var idx = out.length;
+        var w = spec.cols[c2].w;
+        out.push({
+          cx: bubbleFmt_(clampSlotX_(spec.cols[c2].cx + (rnd() - 0.5) * 2 * SLOT_JITTER_X, w)),
+          cy: bubbleFmt_(cy + (rnd() - 0.5) * 2 * jy),
+          w: w, h: bubbleFmt_(rowH),
+          rot: bubbleFmt_((rnd() - 0.5) * 2 * SLOT_ROT),
+          // 上のほうが大きい。参考写真も上段の吹き出しが一番大きい
+          tier: idx < 3 ? 'sub' : 'small',
+        });
+      }
+    }
   }
-  if (variant === 'c3') {
-    var side3 = n >= CHARA_C3_WIDE_COUNT ? CHARA_C3_SIDE_WIDE_CQW : CHARA_C3_SIDE_CQW;
-    return { side: side3, width: side3,
-      height: fit(CHARA_BODY_C3_CQW, Math.max(1, n), side3) };
-  }
-  var side = n <= CHARA_C1_FEW_COUNT ? CHARA_C1_SIDE_FEW_CQW : CHARA_C1_SIDE_CQW;
-  return { side: side, width: side,
-    height: fit(CHARA_BODY_CQW, Math.max(1, Math.ceil(n / 2)), side) };
+  return out;
 }
 
 /** 箱の縦横比に合わせた viewBox の高さ。極端な比は輪郭が破綻するので挟む */
@@ -517,11 +562,138 @@ function bubbleViewH_(box) {
   return Math.min(300, Math.max(20, BUBBLE_W * box.height / box.width));
 }
 
-/** 本体グリッドに渡す寸法。CSS 側は --side / --bmax だけを見る */
-function charaBodyStyle_(box) {
-  var v = '--bmax:' + bubbleFmt_(box.height) + 'cqw';
-  if (box.side > 0) v = '--side:' + bubbleFmt_(box.side) + 'cqw;' + v;
-  return ' style="' + v + '"';
+/* ===== 背景（地の絵）=====
+ * CSS のグラデーションで水玉やストライプを敷いても「Webページの背景」に見えるだけで、
+ * 参考写真の「クレヨンで描いた木の幹」「川辺の情景」には全く届かなかった（実機評価）。
+ * bubblePath_ と同じ方式で、seed 固定の純関数から SVG の絵を組む。
+ * 色は --cg（accent 指定時はその色）を currentColor 経由で受ける。
+ */
+
+/** 幹の輪郭。まっすぐな矩形ではなく、左右に揺れる帯にして手描きに寄せる */
+function trunkPath_(x, w, seed) {
+  var rnd = bubbleRand_(seed);
+  var steps = 9, d = '';
+  var left = [], right = [];
+  for (var i = 0; i <= steps; i++) {
+    var y = (PAPER_H * i) / steps;
+    var j = (rnd() - 0.5) * w * 0.28;
+    left.push([bubbleFmt_(x + j), bubbleFmt_(y)]);
+    right.push([bubbleFmt_(x + w + (rnd() - 0.5) * w * 0.28), bubbleFmt_(y)]);
+  }
+  d = 'M' + left[0][0] + ',' + left[0][1];
+  for (var a = 1; a <= steps; a++) d += 'L' + left[a][0] + ',' + left[a][1];
+  for (var b = steps; b >= 0; b--) d += 'L' + right[b][0] + ',' + right[b][1];
+  return d + 'Z';
+}
+
+/** 幹の木目。縦に走る短い線を散らす */
+function trunkGrain_(x, w, seed) {
+  var rnd = bubbleRand_(seed);
+  var out = '';
+  for (var i = 0; i < 26; i++) {
+    var gx = bubbleFmt_(x + 1 + rnd() * (w - 2));
+    var gy = bubbleFmt_(rnd() * PAPER_H);
+    var gl = bubbleFmt_(3 + rnd() * 9);
+    out += '<path d="M' + gx + ',' + gy + ' q' + bubbleFmt_((rnd() - 0.5) * 1.6) + ',' +
+      bubbleFmt_(gl / 2) + ' 0,' + gl + '" />';
+  }
+  return out;
+}
+
+/** 葉っぱ1枚。手描きの葉は左右非対称なので制御点をずらす */
+function leafPath_(cx, cy, r, rot) {
+  var a = (rot * Math.PI) / 180;
+  var dx = Math.cos(a) * r, dy = Math.sin(a) * r;
+  var px = -Math.sin(a) * r * 0.52, py = Math.cos(a) * r * 0.52;
+  return 'M' + bubbleFmt_(cx - dx) + ',' + bubbleFmt_(cy - dy) +
+    ' Q' + bubbleFmt_(cx + px) + ',' + bubbleFmt_(cy + py) + ' ' +
+    bubbleFmt_(cx + dx) + ',' + bubbleFmt_(cy + dy) +
+    ' Q' + bubbleFmt_(cx - px * 0.8) + ',' + bubbleFmt_(cy - py * 0.8) + ' ' +
+    bubbleFmt_(cx - dx) + ',' + bubbleFmt_(cy - dy) + 'Z';
+}
+
+/** 草の株。地面から生える線を数本 */
+function grassTuft_(x, baseY, h, seed) {
+  var rnd = bubbleRand_(seed);
+  var out = '';
+  for (var i = 0; i < 5; i++) {
+    var sx = bubbleFmt_(x + (i - 2) * 1.1 + (rnd() - 0.5));
+    var tip = bubbleFmt_(x + (i - 2) * 2.4 + (rnd() - 0.5) * 2);
+    out += '<path d="M' + sx + ',' + bubbleFmt_(baseY) + ' Q' + sx + ',' +
+      bubbleFmt_(baseY - h * 0.6) + ' ' + tip + ',' + bubbleFmt_(baseY - h * (0.7 + rnd() * 0.5)) + '"/>';
+  }
+  return out;
+}
+
+/**
+ * 案ごとの地の絵。返すのは .pop の直下に敷く1枚の SVG。
+ * 塗りの面積を稼ぐのが目的なので、線画ではなく面で描く。
+ */
+function charaGroundSvg_(variant, seed) {
+  var s = Math.abs(Math.floor(Number(seed))) || 1;
+  var vb = '0 0 ' + PAPER_W + ' ' + bubbleFmt_(PAPER_H);
+  var g = '';
+  if (variant === 'c3') {
+    // 参考写真#3: 左右にクレヨン質感の幹。ここが色面積の大半を作る
+    g += '<g class="bg-trunk">' +
+      '<path d="' + trunkPath_(0, 9, s) + '"/>' +
+      '<path d="' + trunkPath_(PAPER_W - 9, 9, s + 733) + '"/></g>' +
+      '<g class="bg-grain">' + trunkGrain_(0, 9, s + 97) + trunkGrain_(PAPER_W - 9, 9, s + 199) + '</g>';
+    g += '<g class="bg-ground"><path d="M0,' + bubbleFmt_(PAPER_H - 12) +
+      ' Q' + (PAPER_W / 2) + ',' + bubbleFmt_(PAPER_H - 17) + ' ' + PAPER_W + ',' +
+      bubbleFmt_(PAPER_H - 12) + ' L' + PAPER_W + ',' + bubbleFmt_(PAPER_H) +
+      ' L0,' + bubbleFmt_(PAPER_H) + 'Z"/></g>';
+    g += '<g class="bg-grass">';
+    for (var i = 0; i < 7; i++) g += grassTuft_(10 + i * 13, PAPER_H - 12, 7, s + i * 41);
+    g += '</g>';
+  } else if (variant === 'c2') {
+    // 情景の下地: 空の帯・遠くの丘・地面。AI 生成の情景を重ねるときの受け皿も兼ねる
+    g += '<g class="bg-sky"><rect x="0" y="0" width="' + PAPER_W + '" height="' +
+      bubbleFmt_(PAPER_H * 0.66) + '"/></g>';
+    // 太陽と雲。空が単色だと情景に見えない
+    g += '<g class="bg-sun"><circle cx="' + bubbleFmt_(PAPER_W - 14) + '" cy="30" r="9"/></g>';
+    g += '<g class="bg-cloud"><ellipse cx="20" cy="26" rx="11" ry="5"/>' +
+      '<ellipse cx="28" cy="23" rx="8" ry="4.5"/>' +
+      '<ellipse cx="62" cy="18" rx="9" ry="4"/></g>';
+    g += '<g class="bg-hill"><path d="M0,' + bubbleFmt_(PAPER_H * 0.62) +
+      ' Q25,' + bubbleFmt_(PAPER_H * 0.52) + ' 50,' + bubbleFmt_(PAPER_H * 0.61) +
+      ' Q78,' + bubbleFmt_(PAPER_H * 0.7) + ' ' + PAPER_W + ',' + bubbleFmt_(PAPER_H * 0.6) +
+      ' L' + PAPER_W + ',' + bubbleFmt_(PAPER_H) + ' L0,' + bubbleFmt_(PAPER_H) + 'Z"/></g>';
+    g += '<g class="bg-ground"><path d="M0,' + bubbleFmt_(PAPER_H - 22) +
+      ' Q50,' + bubbleFmt_(PAPER_H - 30) + ' ' + PAPER_W + ',' + bubbleFmt_(PAPER_H - 20) +
+      ' L' + PAPER_W + ',' + bubbleFmt_(PAPER_H) + ' L0,' + bubbleFmt_(PAPER_H) + 'Z"/></g>';
+    g += '<g class="bg-grass">';
+    for (var j = 0; j < 9; j++) g += grassTuft_(6 + j * 11, PAPER_H - 21, 9, s + j * 53);
+    g += '</g>';
+  } else {
+    // c1: 上下に色の帯を通し、間に葉を散らす（参考写真#1 の地の作り）。
+    // 帯を細くすると色画素率が参考の 1/3 に落ちる（実測）。面で塗るのが要点
+    g += '<g class="bg-band"><path d="M0,0 L' + PAPER_W + ',0 L' + PAPER_W + ',42 Q50,50 0,42Z"/></g>';
+    g += '<g class="bg-ground"><path d="M0,' + bubbleFmt_(PAPER_H - 26) +
+      ' Q50,' + bubbleFmt_(PAPER_H - 34) + ' ' + PAPER_W + ',' + bubbleFmt_(PAPER_H - 25) +
+      ' L' + PAPER_W + ',' + bubbleFmt_(PAPER_H) + ' L0,' + bubbleFmt_(PAPER_H) + 'Z"/></g>';
+    // 紙の縁を色で締める。手描きPOPは縁に枠線や帯があり、白場が続かない
+    g += '<g class="bg-edge"><path d="M0,0 L' + PAPER_W + ',0 L' + PAPER_W + ',' +
+      bubbleFmt_(PAPER_H) + ' L0,' + bubbleFmt_(PAPER_H) + 'Z"/></g>';
+    var rnd = bubbleRand_(s + 313);
+    g += '<g class="bg-leaf">';
+    for (var k = 0; k < 26; k++) {
+      var lx = 4 + rnd() * (PAPER_W - 8), ly = 40 + rnd() * (PAPER_H - 60);
+      // 中央（キャラの居場所）は避ける。葉がキャラに重なると絵が濁る
+      if (lx > 28 && lx < 72 && ly > 46 && ly < 132) continue;
+      g += '<path d="' + leafPath_(lx, ly, 2.6 + rnd() * 3, rnd() * 180) + '"/>';
+    }
+    g += '</g>';
+  }
+  return '<svg class="chara-bg" viewBox="' + vb + '" preserveAspectRatio="none" aria-hidden="true">' +
+    g + '</svg>';
+}
+
+/** AI 生成の情景画像。データURI以外は敷かない（外部URL・javascript: の埋め込みを防ぐ） */
+function charaSceneHtml_(f) {
+  var src = String(f.背景イラスト || '');
+  if (src.indexOf('data:image/') !== 0) return '';
+  return '<img class="chara-scene" src="' + escapeHtml(src) + '" alt="">';
 }
 
 /** キャラ画像。データURI以外は描かない（外部URL・javascript: の埋め込みを防ぐ） */
@@ -560,6 +732,9 @@ function emphasizeWords_(escaped, words) {
 var BUBBLE_FIT = { cloud: 0.84, rough: 0.7, round: 0.81 };
 var BUBBLE_LH = 1.28;              // CSS の line-height と対
 var BUBBLE_FS_MIN = 2.4;
+/* これ以上は小さくしない下限。ここまで下げても入らない入力は諦めて溢れを許す
+   （実運用の吹き出しは5〜14字で、下限に触るのは 8件×17字級の極端な入力だけ） */
+var BUBBLE_FS_FLOOR = 1.5;
 var BUBBLE_FS_MAX = 7;
 var BUBBLE_FS_STEP = 0.1;
 var BUBBLE_MAX_LINES = 5;
@@ -605,10 +780,22 @@ function bubbleTextFit_(text, box, shape, extraLines) {
       }
     }
   }
+  if (!best && a > 0 && b > 0) {
+    // 最小サイズでも入らない極端なケース（8件×17字＝136字など）。
+    // 読みやすさより「輪郭から出さない」を優先し、楕円に収まる最小値まで下げる。
+    // 溢れた文字は輪郭を跨いで読めなくなるので、小さくなるほうがまだ読める
+    for (var f2 = BUBBLE_FS_MIN; f2 >= BUBBLE_FS_FLOOR; f2 -= BUBBLE_FS_STEP) {
+      for (var L2 = 1; L2 <= BUBBLE_MAX_LINES; L2++) {
+        var per2 = Math.ceil(n / L2);
+        var w2 = per2 * f2, h2 = (L2 + extra) * f2 * BUBBLE_LH;
+        if (w2 > 2 * a) continue;
+        if (Math.pow(w2 / (2 * a), 2) + Math.pow(h2 / (2 * b), 2) <= 1) { best = { size: f2, width: w2 }; break; }
+      }
+      if (best) break;
+    }
+  }
   if (!best) {
-    // どう折っても入らない極端なケース（横長の帯に長文8件など）。
-    // 最小サイズで、楕円の中央帯に収まる幅に折って被害を最小にする
-    best = { size: BUBBLE_FS_MIN, width: Math.max(BUBBLE_FS_MIN * 2, 2 * a * 0.7) };
+    best = { size: BUBBLE_FS_FLOOR, width: Math.max(BUBBLE_FS_FLOOR * 2, 2 * Math.max(a, 1) * 0.7) };
   }
   return { size: Math.round(best.size * 10) / 10, width: Math.round(best.width * 10) / 10 };
 }
@@ -627,12 +814,20 @@ function bubbleFontStyle_(size) {
   return 'min(' + size + 'cqw, ' + size + 'cqw * var(--fs,1))';
 }
 
-/** 吹き出し1枚。輪郭 SVG を背面に敷き、文字は span で前面に置く */
-function bubbleBoxHtml_(text, shape, seed, i, words, box) {
+/**
+ * 吹き出し1枚。輪郭 SVG を背面に敷き、文字は span で前面に置く。
+ * スロットに絶対配置するので、位置・寸法・傾きも inline style で渡す。
+ */
+function bubbleBoxHtml_(text, shape, seed, i, words, slot) {
   var s = String(text);
+  var box = { width: slot.w, height: slot.h };
   var t = bubbleTextFit_(s, box, shape);
-  return '<div class="b h' + (i % 4) + (s.length >= BUBBLE_LONG_LEN ? ' long' : '') +
-    '" style="font-size:' + bubbleFontStyle_(t.size) + '">' +
+  var pos = 'left:' + bubbleFmt_(slot.cx - slot.w / 2) + 'cqw;' +
+    'top:' + bubbleFmt_(slot.cy - slot.h / 2) + 'cqw;' +
+    'width:' + bubbleFmt_(slot.w) + 'cqw;height:' + bubbleFmt_(slot.h) + 'cqw;' +
+    'transform:rotate(' + slot.rot + 'deg);' +
+    'font-size:' + bubbleFontStyle_(t.size);
+  return '<div class="b h' + (i % 4) + ' t-' + slot.tier + '" style="' + pos + '">' +
     bubbleSvg_(shape, seed + i * BUBBLE_SEED_STEP, bubbleViewH_(box), box.width) +
     '<span style="max-width:' + t.width + 'cqw">' +
     emphasizeWords_(escapeHtml(s), words) + '</span>' +
@@ -647,15 +842,12 @@ function bubbleBoxHtml_(text, shape, seed, i, words, box) {
  * 見出しや吹き出しの文字に重なって読めなくなるため（実測で全ケース被った）。
  * 吹き出しの外側の角に付ければ、文字とは構造的に重ならない。
  */
-var DECOR_GLYPHS = ['\u2726', '\u2665', '\u266a', '\u2727'];
+var DECOR_GLYPHS = ['✦', '♥', '♪', '✧'];
 
 function bubbleDecorHtml_(seed, i) {
   var rnd = bubbleRand_(seed + i * 7919 + 5381);
   var g = DECOR_GLYPHS[Math.floor(rnd() * DECOR_GLYPHS.length) % DECOR_GLYPHS.length];
-  // 偶数番は左カラム＝紙の左余白側、奇数番は右カラム＝右余白側。
-  // 上下にずらすと隣の吹き出しの文字に重なるので、外側の余白に逃がす
-  // 外側へのはみ出し量。紙の余白（.chara-body の 1.4cqw ＋ .chara の 3%）から
-  // グリフの半分（最大 2cqw）を引いた範囲に収める。3.6cqw では端で切れていた
+  // 偶数番は左・奇数番は右の外側へ。上下にずらすと隣の吹き出しの文字に重なる
   var side = i % 2 === 0 ? 'left:-2.2cqw' : 'right:-2.2cqw';
   return '<span class="dc d' + (i % 4) + '" style="' + side +
     ';font-size:' + bubbleFmt_(2.6 + rnd() * 1.4) +
@@ -663,10 +855,110 @@ function bubbleDecorHtml_(seed, i) {
     '%) rotate(' + bubbleFmt_(rnd() * 40 - 20) + 'deg)">' + g + '</span>';
 }
 
+/* 生産者のひとこと（下段の吹き出し）。CSS 側も同じ寸法で固定する。
+   高さを内容任せにすると輪郭の縦横比が毎回変わって viewBox を合わせられず、
+   下段の高さも動くので吹き出しの寸法計算まで崩れる（4行のひとことで実際に破綻した）。
+   輪郭は variant によらず cloud を使う。ひとことは20字を超える長文になり、
+   内側に食い込む rough では 30cqw の高さを取っても最小サイズすら入らない */
+var CHARA_QUOTE_W_CQW = 40;
+var CHARA_QUOTE_H_CQW = 24;
+var CHARA_QUOTE_SHAPE = 'cloud';
+
+/* ===== 見出しの合成 =====
+ * 参考写真の見出しは1本の文字列ではなく「小さい前置き＋極大の強調語＋極大の商品名」の
+ * 3段構成で、段ごとに大きさも色も違う（例: みんなだいすき!／あま〜い／とうもろこし!!）。
+ * キャッチを小さく1行置くだけでは「ラベル」に見えて「叫び」にならない。
+ */
+var CHARA_MAIN_FIT_CQW = 90;      // 袋文字は nowrap なので字数×サイズをここに収める
+var CHARA_MAIN_CAP = 21;          // 商品名の上限（題字帯 23cqw に収める）
+/* キャラ無しは題字が主役になるので上限を上げる。位置は動かさない（リングの上端が
+   題字の実高から計算されるので、大きくすればリングが自動で下がる） */
+var CHARA_MAIN_CAP_NOFIG = 30;
+var CHARA_LEAD_FIT_CQW = 32;      // 前置き（上帯の幅 34cqw に収める）
+var CHARA_LEAD_CAP = 5.5;
+var CHARA_SHOUT_FIT_CQW = 34;     // 強調句（上帯の幅に収める）
+var CHARA_SHOUT_CAP = 13;
+/* 強調句は2行まで折り返す。上帯は左右の角の吹き出しを避けるため 34cqw しかなく、
+   1行に押し込むと8字で 3.7cqw まで縮んで「叫び」にならない */
+var CHARA_SHOUT_MAX_LINES = 2;
+/* キャッチからこの長さまでを「強調句」として切り出す。これを超える分は前置きに回す */
+var CHARA_SHOUT_MAX_LEN = 6;
+
+/* 袋文字のフチが左右に張り出す量（cqw）。-webkit-text-stroke は font-size ではなく
+   絶対値で指定しているので、字数に関係なく一定量が横に足される。
+   これを引かないと帯の幅を超え、上帯の題字が角の吹き出しに被る（実機で確認） */
+var OUTLINE_BLEED_CQW = 4;
+
+function charaFit_(text, cap, fit, outlined) {
+  var n = Math.max(1, String(text == null ? '' : text).length);
+  var room = outlined ? fit - OUTLINE_BLEED_CQW : fit;
+  // 切り上げると 字数×サイズ が上限を超えるので必ず切り捨てる
+  return Math.floor(Math.min(cap, Math.max(2, room) / n) * 10) / 10;
+}
+
 /**
- * 3カラムグリッド（吹き出し左 / キャラ / 吹き出し右）。
- * 偶数番を左・奇数番を右に振り、縦位置は CSS の space-around が配る。
- * 件数が増えたぶんはキャラが縮んで吸収するので紙面外に溢れない（設計書 §4.1）。
+ * キャッチを「前置き」と「強調句」に割る。
+ * 前置きは小さく黒、強調句は極大で色を付ける（参考写真の「あま〜い」に相当）。
+ * 区切りは句読点・感嘆符・空白を優先し、無ければ末尾から CHARA_SHOUT_MAX_LEN 字を取る。
+ */
+function splitCatch_(text) {
+  var raw = String(text == null ? '' : text);
+  // 手動改行があればそれを最優先で使う。3案画面は「改行したい所で Enter」を提供しており、
+  // ユーザーが決めた区切りを勝手な推測で上書きしてはいけない。
+  // 最終行を強調句、その手前をまとめて前置きにする
+  if (/\r?\n/.test(raw)) {
+    var lines = raw.split(/\r?\n/).map(function (x) { return x.trim(); })
+      .filter(function (x) { return x !== ''; });
+    if (lines.length >= 2) {
+      return { lead: lines.slice(0, -1).join('\n'), shout: lines[lines.length - 1] };
+    }
+    if (lines.length === 1) return { lead: '', shout: lines[0] };
+    return { lead: '', shout: '' };
+  }
+  var s = raw.trim();
+  if (!s) return { lead: '', shout: '' };
+  if (s.length <= CHARA_SHOUT_MAX_LEN) return { lead: '', shout: s };
+  // 区切り記号があればそこで割る（最後の区切りを使う。前置きが長いほうが自然）
+  var m = /^(.*[。、!！?？♪…・ ])(.+)$/.exec(s);
+  if (m && m[2].length <= CHARA_SHOUT_MAX_LEN * 2) {
+    return { lead: m[1].trim(), shout: m[2].trim() };
+  }
+  // 区切りが無ければ割らない。字数で機械的に切ると語の途中で割れる
+  // （「みんなだいすき!」が「みん」＋「なだいすき!」になった）
+  return { lead: '', shout: s };
+}
+
+/* 袋文字の行の高さ（font-size に対する倍率）。line-height 1.02 ＋ フチの張り出し */
+var OUTLINE_LINE_H = 1.02;
+var OUTLINE_BLEED_V_CQW = 2.4;
+
+/** 題字帯の下端。リングの上端をここから決める */
+function titleBottom_(size) {
+  return CHARA_TITLE_TOP + size * OUTLINE_LINE_H + OUTLINE_BLEED_V_CQW;
+}
+
+/** 袋文字1段。-webkit-text-stroke は1本しか引けないので同じ文字を3枚重ねる（設計書 §4.3） */
+function outlinedHtml_(cls, text, size) {
+  var e = escapeHtml(text);
+  return '<div class="' + cls + '" style="font-size:calc(' + size + 'cqw * var(--fs,1))">' +
+    '<span class="o3">' + e + '</span><span class="o2">' + e + '</span>' +
+    '<span class="o1">' + e + '</span></div>';
+}
+
+/** キャラ画像。データURI以外は描かない（外部URL・javascript: の埋め込みを防ぐ） */
+function charaFigHtml_(f, variant) {
+  var src = String(f.キャライラスト || '');
+  if (src.indexOf('data:image/') !== 0) return '';
+  var b = CHARA_FIG_BOX[variant] || CHARA_FIG_BOX.c1;
+  return '<div class="chara-mid" style="left:' + bubbleFmt_(b.cx - b.w / 2) + 'cqw;top:' +
+    bubbleFmt_(b.cy - b.h / 2) + 'cqw;width:' + bubbleFmt_(b.w) + 'cqw;height:' +
+    bubbleFmt_(b.h) + 'cqw"><img class="chara-fig" src="' + escapeHtml(src) + '" alt=""></div>';
+}
+
+/**
+ * キャラクター型（A4）。紙面をレイヤーとして重ねる:
+ *   地の絵 → AI情景 → 吹き出しのスロット → キャラ → 見出し → 下段
+ * グリッドではなく絶対配置にした理由は CHARA_SLOTS のコメントを参照。
  */
 function renderCharacter_(c) {
   var f = c.fields || {};
@@ -676,20 +968,12 @@ function renderCharacter_(c) {
   var list = (Array.isArray(f.吹き出し) ? f.吹き出し : [])
     .map(function (s) { return typeof s === 'string' ? s.trim() : ''; })
     .filter(function (s) { return s !== ''; });
-  var fig = charaFigHtml_(f);
   var words = Array.isArray(f.強調語) ? f.強調語 : [];
-  var box = charaLayout_(v, list.length, !!fig);
-  var L = [], R = [];
-  list.forEach(function (s, i) {
-    // c3 は右1列に積む。左右に振ると片側だけを隠すことになり半数が消える
-    var right = v === 'c3' || i % 2 === 1;
-    (right ? R : L).push(bubbleBoxHtml_(s, shape, seed, i, words, box));
-  });
+  var fig = charaFigHtml_(f, v);
 
   var q = stripQuotes_(f.生産者のひとこと);
   var who = f.生産者 ? escapeHtml(f.生産者) : '生産者';
   var qbox = { side: 0, width: CHARA_QUOTE_W_CQW, height: CHARA_QUOTE_H_CQW };
-  // 署名（— ○○より）も同じ箱に入るので字数に数える
   // 署名（— ○○より）は display:block で必ず別行になるので、その1行ぶんを字数に足す
   var qt = q ? bubbleTextFit_(q + '「」', qbox, CHARA_QUOTE_SHAPE, 1) : null;
   var quote = q
@@ -699,28 +983,65 @@ function renderCharacter_(c) {
       '」<i>— ' + who + 'より</i></span></div>'
     : '';
   var price = shelfPriceHtml_(f.価格);
-  var name = escapeHtml(f.商品名 || '');
-  // 切り口の印（参考写真の「旬菜」に相当）。下段が空のときに紙面が締まらないのを防ぐ。
-  // 商品型では adjust.badge で消せるので、それに合わせる
-  var badge = (c.catchAngle && adjustOf_(c).badge !== false)
-    ? '<span class="cbadge">' + escapeHtml(c.catchAngle) + '</span>' : '';
+  var badgeText = (c.catchAngle && adjustOf_(c).badge !== false) ? escapeHtml(c.catchAngle) : '';
+  // 価格もひとことも無いときは下段そのものを出さない。バッジだけが左下に取り残されて
+  // 紙面の下 1/4 が空くため（価格は任意・ひとことも任意なので実運用では珍しくない）。
+  // 空いた高さはリングに回し、バッジは角の印にする
+  var hasFoot = !!(quote || price);
+  var badge = hasFoot && badgeText ? '<span class="cbadge">' + badgeText + '</span>' : '';
+  var stamp = !hasFoot && badgeText ? '<span class="cstamp">' + badgeText + '</span>' : '';
+
+  // 見出しは2帯に分ける。上帯（前置き＋強調句）は幅を狭めて角の吹き出しを避け、
+  // 題字帯（商品名の袋文字）だけが全幅を使う
+  var cut = splitCatch_(c.catch);
+  var name = String(f.商品名 || '');
+  var lead = '';
+  if (cut.lead) {
+    lead += '<div class="lead" style="font-size:calc(' +
+      charaFit_(cut.lead, CHARA_LEAD_CAP, CHARA_LEAD_FIT_CQW) + 'cqw * var(--fs,1))">' +
+      nl2brHtml_(cut.lead) + '</div>';
+  }
+  if (cut.shout) {
+    // 2行に折れる前提で、1行あたりの字数からサイズを決める
+    var sn = Math.max(1, cut.shout.length);
+    var sLines = sn > CHARA_SHOUT_MAX_LEN ? CHARA_SHOUT_MAX_LINES : 1;
+    var sPerLine = Math.ceil(sn / sLines);
+    lead += outlinedHtml_('shout', cut.shout,
+      Math.floor(Math.min(CHARA_SHOUT_CAP,
+        (CHARA_SHOUT_FIT_CQW - OUTLINE_BLEED_CQW) / sPerLine) * 10) / 10);
+  }
+  var titleSize = name
+    ? charaFit_(name, fig ? CHARA_MAIN_CAP : CHARA_MAIN_CAP_NOFIG, CHARA_MAIN_FIT_CQW, true)
+    : 0;
+  var title = name ? outlinedHtml_('main', name, titleSize) : '';
+  // 題字の真下からリングを始める。空白の帯を残さないため
+  var ringTop = name ? titleBottom_(titleSize) + 2 : CHARA_RING_TOP;
+
+  var slots = charaSlots_(v, list.length, hasFoot, seed, ringTop);
+  var bubbles = list.slice(0, slots.length).map(function (s, i) {
+    return bubbleBoxHtml_(s, shape, seed, i, words, slots[i]);
+  }).join('');
+
 
   return [
     '<div class="pop chara ' + v + ' ' + themeClass_(c) + accentClass_(c) + frameClass_(c) +
-      (fig ? '' : ' nofig') + (list.length ? '' : ' nobubbles') + '"' + fsStyle_(c) + '>',
-    '<div class="chara-head">',
-    c.catch ? '  <div class="sub">' + nl2brHtml_(c.catch) + '</div>' : '',
-    // 袋文字: -webkit-text-stroke は1本しか引けないので同じ文字を3枚重ねる（設計書 §4.3）
-    '  <div class="main"' + charaMainStyle_(f.商品名, !!fig) + '><span class="o3">' + name + '</span>' +
-      '<span class="o2">' + name + '</span><span class="o1">' + name + '</span></div>',
-    '</div>',
-    '<div class="chara-body"' + charaBodyStyle_(box) + '>',
-    '  <div class="chara-side l">' + L.join('') + '</div>',
-    '  <div class="chara-mid">' + fig + '</div>',
-    '  <div class="chara-side r">' + R.join('') + '</div>',
-    '</div>',
-    (quote || price || badge)
-      ? '<div class="chara-foot">' + quote + badge + (price || '') + '</div>' : '',
+      (fig ? '' : ' nofig') + (list.length ? '' : ' nobubbles') +
+      (hasFoot ? '' : ' nofoot') + '"' + fsStyle_(c) + '>',
+    charaGroundSvg_(v, seed),
+    charaSceneHtml_(f),
+    stamp,
+    fig,
+    '<div class="chara-ring">' + bubbles + '</div>',
+    lead ? '<div class="chara-lead">' + lead + '</div>' : '',
+    title ? '<div class="chara-title">' + title + '</div>' : '',
+    // 下段は「ひとこと｜切り口＋価格」の2列。1列に並べて折り返させると
+    // 下段の高さが宣言（CHARA_FOOT_H）を超え、リングの計算とずれて最下段の
+    // 吹き出しに重なる（実測で 26cqw の想定が 34.8cqw に膨らんだ）
+    hasFoot
+      ? '<div class="chara-foot">' + quote +
+        ((badge || price) ? '<div class="chara-foot-r">' + badge + (price || '') + '</div>' : '') +
+        '</div>'
+      : '',
     '</div>',
   ].filter(Boolean).join('\n');
 }
@@ -733,6 +1054,7 @@ function renderPop(content) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { renderPop, escapeHtml, bubblePath_, bubbleSvg_, charaLayout_, bubbleFontSize_ };
+  module.exports = { renderPop, escapeHtml, bubblePath_, bubbleSvg_, bubbleFontSize_,
+    charaSlots_, splitCatch_, charaGroundSvg_, CHARA_RING_SPEC };
 }
 </script>

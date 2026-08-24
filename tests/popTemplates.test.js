@@ -464,7 +464,10 @@ test('renderPop(character): 商品名・吹き出し・価格が入力値のま�
   assert.ok(html.includes('採れたて新鮮!'));
   assert.ok(html.includes('旬のおいしさ!'));
   assert.ok(html.includes('480'));
-  assert.ok(html.includes('シャリッ! ジュワ〜ッ!'), '副見出し(catch)が出ていない');
+  // キャッチは「前置き＋強調句」の2段に分かれて出る（参考写真の見出しの構造）。
+  // 文字を落としていないことを両方の断片で確かめる
+  assert.ok(html.includes('シャリッ!'), 'キャッチの前置きが出ていない');
+  assert.ok(html.includes('ジュワ〜ッ!'), 'キャッチの強調句が出ていない');
 });
 
 test('renderPop(character): ルートクラスに chara / variant / theme が乗る', () => {
@@ -480,104 +483,180 @@ test('renderPop(character): 不正な variant は c1 にフォールバック', 
   assert.ok(chara({ variant: 'e1' }).includes('pop chara c1'), '他種別の variant も弾く');
 });
 
-test('renderPop(character): 吹き出しを左右カラムへ交互に振り分ける', () => {
-  const counts = (n) => {
-    const list = Array.from({ length: n }, (_, i) => 'あまい' + i);
-    const html = chara({}, { 吹き出し: list });
-    const lineOf = (marker) => html.split('\n').find((l) => l.includes(marker)) || '';
-    const bubbles = (line) => (line.match(/class="b h\d(?: long)?"/g) || []).length;
-    return [bubbles(lineOf('chara-side l')), bubbles(lineOf('chara-side r'))];
-  };
-  assert.deepStrictEqual(counts(4), [2, 2]);
-  assert.deepStrictEqual(counts(5), [3, 2]);
-  assert.deepStrictEqual(counts(6), [3, 3]);
-  assert.deepStrictEqual(counts(7), [4, 3]);
-  assert.deepStrictEqual(counts(8), [4, 4]);
-});
-
-/* ===== 3案のレイアウト（2026-08-23）=====
- * 「案3つの違いが分からない」という実機フィードバックを受け、variant で
- * 吹き出しの輪郭の形だけでなくグリッド構造そのものを変えるようにした。
+/* ===== スロット配置（2026-08-24 の作り直し）=====
+ * グリッドをやめて絶対配置のスロットにした。参考写真が手描きのコラージュで
+ * 「不均一・重なり・回転」で成り立っており、CSS Grid が強制する
+ * 「均等・軸整列・非重複」では実機評価が「置いただけ」だったため。
+ * グリッドが担っていた保証（紙面外に出ない・重ならない）はここと
+ * scripts/check-chara.js で担保する。
  */
 
-test('charaLayout_: 3案で寸法が別物になる（同じ構造を返さない）', () => {
-  const a = t.charaLayout_('c1', 4, true);
-  const b = t.charaLayout_('c2', 4, true);
-  const c = t.charaLayout_('c3', 4, true);
-  assert.notDeepStrictEqual(a, b);
-  assert.notDeepStrictEqual(a, c);
-  assert.notDeepStrictEqual(b, c);
-  assert.ok(a.side > 0 && c.side > 0, 'c1 / c3 は吹き出し列の幅を持つ');
-  assert.strictEqual(b.side, 0, 'c2 は上部の帯なので列幅を持たない');
-  // c2 は紙幅を2分割した帯なので、列に置く c1 / c3 より吹き出しが広く低い
-  assert.ok(b.width > a.width && b.width > c.width, 'c2 の帯の吹き出しが列より広くない');
-  assert.ok(b.height < a.height && b.height < c.height, 'c2 の帯の吹き出しが低くない');
-});
-
-test('charaLayout_: 件数が増えても吹き出しの高さが列を溢れない', () => {
+test('charaSlots_: 件数ぶんのスロットを返す（上限は仕様の数）', () => {
   ['c1', 'c2', 'c3'].forEach((v) => {
-    for (let n = 1; n <= 8; n++) {
-      const box = t.charaLayout_(v, n, true);
-      assert.ok(box.height > 0, v + '/' + n + ': 高さが 0 以下');
-      const rows = v === 'c3' ? n : Math.ceil(n / 2);
-      // 列の実高（c1/c2 は 96cqw・c3 は 114cqw）を超えないこと
-      const avail = v === 'c3' ? 109 : 94;
-      assert.ok(box.height * rows + (rows - 1) * 2 <= avail + 0.01,
-        v + '/' + n + ': 合計 ' + (box.height * rows) + ' が列 ' + avail + ' を超える');
+    for (let n = 0; n <= 8; n++) {
+      assert.strictEqual(t.charaSlots_(v, n, false, 1).length, n, v + '/' + n + '件');
     }
   });
 });
 
-test('charaLayout_: 吹き出しは幅の2倍より縦長にならない（細長い短冊にしない）', () => {
+test('charaSlots_: どのスロットも紙面の内側に収まる（飾りの逃げも含む）', () => {
   ['c1', 'c2', 'c3'].forEach((v) => {
-    for (let n = 1; n <= 8; n++) {
-      const box = t.charaLayout_(v, n, true);
-      assert.ok(box.height <= box.width * 2 + 0.01, v + '/' + n + ': 縦横比が上限超え');
-    }
+    [true, false].forEach((foot) => {
+      for (let n = 1; n <= 8; n++) {
+        t.charaSlots_(v, n, foot, 48213).forEach((sl, i) => {
+          const l = sl.cx - sl.w / 2, r = sl.cx + sl.w / 2;
+          // 飾りは箱の外 2.2cqw に出るので、端から 4cqw 以上内側にあること
+          assert.ok(l >= 4, v + '/' + n + '件 #' + i + ': 左が紙面外 ' + l);
+          assert.ok(r <= 96, v + '/' + n + '件 #' + i + ': 右が紙面外 ' + r);
+          assert.ok(sl.cy - sl.h / 2 >= 0, v + '/' + n + '件 #' + i + ': 上が紙面外');
+          assert.ok(sl.cy + sl.h / 2 <= 141.4, v + '/' + n + '件 #' + i + ': 下が紙面外');
+        });
+      }
+    });
   });
 });
 
-test('charaLayout_: c1 は2件以下で列を細くしキャラに幅を回す', () => {
-  assert.ok(t.charaLayout_('c1', 2, true).side < t.charaLayout_('c1', 3, true).side);
-});
-
-test('charaLayout_: c2 はキャラが無いとき帯ではなく本体の高さを使う', () => {
-  // 帯の上限のままだと 8件でひとつ 7cqw まで潰れ、文字が輪郭を突き抜ける
-  assert.ok(t.charaLayout_('c2', 8, false).height > t.charaLayout_('c2', 8, true).height);
-});
-
-test('charaLayout_: 不正な variant / 件数でも落ちず c1 相当を返す', () => {
-  ['zzz', undefined, null].forEach((v) => {
-    const box = t.charaLayout_(v, 4, true);
-    assert.ok(box.width > 0 && box.height > 0);
+test('charaSlots_: スロット同士が重ならない', () => {
+  ['c1', 'c2', 'c3'].forEach((v) => {
+    [true, false].forEach((foot) => {
+      for (let n = 2; n <= 8; n++) {
+        const sl = t.charaSlots_(v, n, foot, 48213);
+        for (let i = 0; i < sl.length; i++) {
+          for (let j = i + 1; j < sl.length; j++) {
+            const a = sl[i], b = sl[j];
+            const ox = Math.min(a.cx + a.w / 2, b.cx + b.w / 2) - Math.max(a.cx - a.w / 2, b.cx - b.w / 2);
+            const oy = Math.min(a.cy + a.h / 2, b.cy + b.h / 2) - Math.max(a.cy - a.h / 2, b.cy - b.h / 2);
+            assert.ok(!(ox > 0 && oy > 0),
+              v + '/' + n + '件: #' + i + ' と #' + j + ' が重なる');
+          }
+        }
+      }
+    });
   });
-  [0, -3, NaN, 'abc', undefined].forEach((n) => {
-    const box = t.charaLayout_('c1', n, true);
-    assert.ok(box.width > 0 && box.height > 0, '件数 ' + n + ' で寸法が壊れた');
-  });
 });
 
-test('renderPop(character): c3 は吹き出しを右1列に積む（左は空）', () => {
-  const html = chara({ variant: 'c3' });
-  const lineOf = (marker) => html.split('\n').find((l) => l.includes(marker)) || '';
-  const bubbles = (line) => (line.match(/class="b h\d(?: long)?"/g) || []).length;
-  assert.strictEqual(bubbles(lineOf('chara-side l')), 0, 'c3 で左カラムに吹き出しが残っている');
-  assert.strictEqual(bubbles(lineOf('chara-side r')), 4, 'c3 の右カラムに全件が入っていない');
+test('charaSlots_: 同じ seed なら同じ配置（再印刷の再現性）', () => {
+  const a = t.charaSlots_('c1', 6, false, 48213);
+  const b = t.charaSlots_('c1', 6, false, 48213);
+  assert.deepStrictEqual(a, b);
+  assert.notDeepStrictEqual(a, t.charaSlots_('c1', 6, false, 999));
 });
 
-test('renderPop(character): --side は c1/c3 だけに出す（c2 は帯なので列幅を持たない）', () => {
-  assert.ok(/--side:[\d.]+cqw/.test(chara({ variant: 'c1' })));
-  assert.ok(/--side:[\d.]+cqw/.test(chara({ variant: 'c3' })));
-  assert.ok(!/--side:/.test(chara({ variant: 'c2' })));
-});
-
-test('renderPop(character): 3案で吹き出しの viewBox が変わる（箱の縦横比に追従）', () => {
-  const vb = (v) => (chara({ variant: v }).match(/viewBox="0 0 100 ([\d.]+)"/) || [])[1];
-  const [a, b, c] = ['c1', 'c2', 'c3'].map(vb);
-  assert.ok(a && b && c, 'viewBox が出ていない');
+test('charaSlots_: 3案で配置が別物になる', () => {
+  const key = (sl) => sl.map((x) => Math.round(x.cx) + ',' + Math.round(x.cy)).join(' ');
+  const a = key(t.charaSlots_('c1', 6, false, 48213));
+  const b = key(t.charaSlots_('c2', 6, false, 48213));
+  const c = key(t.charaSlots_('c3', 6, false, 48213));
   assert.notStrictEqual(a, b);
   assert.notStrictEqual(a, c);
   assert.notStrictEqual(b, c);
+});
+
+test('charaSlots_: c3 は件数が少ないうちは右1列（案の骨格を保つ）', () => {
+  // 先頭2件は上帯の角なので、それを除いた残りが右列に来ていること
+  const sl = t.charaSlots_('c3', 5, false, 48213).slice(2);
+  sl.forEach((x, i) => assert.ok(x.cx > 50, 'c3 の #' + (i + 2) + ' が右列にない: ' + x.cx));
+});
+
+test('charaSlots_: c3 は件数が増えると左に列を足す（1列だと行が潰れて文字が入らない）', () => {
+  const sl = t.charaSlots_('c3', 8, false, 48213).slice(2);
+  assert.ok(sl.some((x) => x.cx < 50), 'c3 の8件で左列が足されていない');
+});
+
+test('charaSlots_: 行の高さが下限を保つ（潰れると長文が輪郭から溢れる）', () => {
+  ['c1', 'c2', 'c3'].forEach((v) => {
+    [true, false].forEach((foot) => {
+      t.charaSlots_(v, 8, foot, 1).forEach((sl, i) => {
+        assert.ok(sl.h >= 10, v + '(foot=' + foot + ') #' + i + ': 行が ' + sl.h + ' まで潰れた');
+      });
+    });
+  });
+});
+
+test('charaSlots_: 不正な variant / 件数でも落ちない', () => {
+  ['zzz', undefined, null].forEach((v) => {
+    assert.strictEqual(t.charaSlots_(v, 4, false, 1).length, 4);
+  });
+  [0, -3, NaN, 'abc', undefined].forEach((n) => {
+    assert.ok(Array.isArray(t.charaSlots_('c1', n, false, 1)));
+  });
+});
+
+test('splitCatch_: 手動改行があればそれを区切りに使う（ユーザーの意図を上書きしない）', () => {
+  assert.deepStrictEqual(t.splitCatch_('みんなだいすき!\nあま〜い'),
+    { lead: 'みんなだいすき!', shout: 'あま〜い' });
+  // 3行以上は最終行を強調句、手前をまとめて前置きに
+  assert.deepStrictEqual(t.splitCatch_('あ\nい\nう'), { lead: 'あ\nい', shout: 'う' });
+  // 1行だけなら全部が強調句
+  assert.deepStrictEqual(t.splitCatch_('\n甘くて\n'), { lead: '', shout: '甘くて' });
+});
+
+test('splitCatch_: 改行が無ければ区切り記号か末尾から割る', () => {
+  assert.deepStrictEqual(t.splitCatch_('シャリッ! ジュワ〜ッ!'),
+    { lead: 'シャリッ!', shout: 'ジュワ〜ッ!' });
+  // 短いキャッチはまるごと強調句（前置きを作らない）
+  assert.deepStrictEqual(t.splitCatch_('甘くて'), { lead: '', shout: '甘くて' });
+  assert.deepStrictEqual(t.splitCatch_(''), { lead: '', shout: '' });
+  assert.deepStrictEqual(t.splitCatch_(null), { lead: '', shout: '' });
+});
+
+test('splitCatch_: 区切りが無ければ割らない（語の途中で切らない）', () => {
+  // 字数で機械的に切ると「みんなだいすき!」が「みん」＋「なだいすき!」になり意味が壊れる
+  assert.deepStrictEqual(t.splitCatch_('みんなだいすき!'), { lead: '', shout: 'みんなだいすき!' });
+  assert.deepStrictEqual(t.splitCatch_('あまくてみずみずしい'), { lead: '', shout: 'あまくてみずみずしい' });
+});
+
+test('splitCatch_: 文字を落とさない（前置き＋強調句で元の字が揃う）', () => {
+  ['シャリッ! ジュワ〜ッ!', 'みんなだいすき! あま〜い', '甘くて',
+   'あまくてみずみずしい旬のなし'].forEach((src) => {
+    const r = t.splitCatch_(src);
+    const joined = (r.lead + r.shout).replace(/\s/g, '');
+    assert.strictEqual(joined, src.replace(/\s/g, ''), src + ' で字が落ちた');
+  });
+});
+
+test('renderPop(character): 吹き出しは絶対配置で位置と寸法が入る', () => {
+  const html = chara();
+  const boxes = [...html.matchAll(/class="b h\d t-(\w+)" style="left:([\d.-]+)cqw;top:([\d.-]+)cqw;width:([\d.]+)cqw;height:([\d.]+)cqw/g)];
+  assert.strictEqual(boxes.length, 4, '吹き出しの数が合わない');
+  boxes.forEach((m, i) => {
+    assert.ok(['main', 'sub', 'small'].includes(m[1]), '#' + i + ': 階層が不正 ' + m[1]);
+    assert.ok(Number(m[2]) >= 0 && Number(m[2]) + Number(m[4]) <= 100.1, '#' + i + ': 横が紙面外');
+  });
+});
+
+test('renderPop(character): 地の絵を敷く（案ごとに違う絵）', () => {
+  const bg = (v) => (chara({ variant: v }).match(/<svg class="chara-bg"[\s\S]*?<\/svg>/) || [''])[0];
+  const a = bg('c1'), b = bg('c2'), c = bg('c3');
+  assert.ok(a && b && c, '地の絵が出ていない');
+  assert.notStrictEqual(a, b);
+  assert.notStrictEqual(a, c);
+  assert.notStrictEqual(b, c);
+  assert.ok(c.includes('bg-trunk'), 'c3 に木の幹が無い');
+  assert.ok(b.includes('bg-sky'), 'c2 に空が無い');
+  assert.ok(a.includes('bg-leaf'), 'c1 に葉が無い');
+});
+
+test('charaGroundSvg_: 同じ seed なら同じ絵（再印刷の再現性）', () => {
+  assert.strictEqual(t.charaGroundSvg_('c3', 48213), t.charaGroundSvg_('c3', 48213));
+  assert.notStrictEqual(t.charaGroundSvg_('c3', 1), t.charaGroundSvg_('c3', 2));
+});
+
+test('charaGroundSvg_: 座標に NaN を含まない', () => {
+  ['c1', 'c2', 'c3'].forEach((v) => {
+    [1, 48213, 999999].forEach((seed) => {
+      assert.ok(!/NaN/.test(t.charaGroundSvg_(v, seed)), v + '/' + seed);
+    });
+  });
+});
+
+test('renderPop(character): AI情景はデータURIだけ敷く（外部URLを弾く）', () => {
+  const ok = chara({}, { 背景イラスト: DATA_URI });
+  assert.ok(ok.includes('class="chara-scene"'), 'データURIの情景が敷かれていない');
+  ['https://evil.example/x.png', 'javascript:alert(1)', 'data:text/html,<script>'].forEach((bad) => {
+    const html = chara({}, { 背景イラスト: bad });
+    assert.ok(!html.includes('chara-scene'), bad + ' を敷いてしまった');
+  });
 });
 
 test('renderPop(character): 0〜3件でも落ちず紙面が成立する（下限なし）', () => {
@@ -600,13 +679,20 @@ test('renderPop(character): 吹き出しが未定義・非配列でも落ちな�
 
 test('renderPop(character): 吹き出しの空要素は描かない', () => {
   const html = chara({}, { 吹き出し: ['あまい!', '', '   ', '新鮮!'] });
-  assert.strictEqual((html.match(/class="b h\d(?: long)?"/g) || []).length, 2);
+  assert.strictEqual((html.match(/class="b h\d t-\w+"/g) || []).length, 2);
 });
 
-test('renderPop(character): 13字以上の吹き出しに long クラスを付ける', () => {
-  const html = chara({}, { 吹き出し: ['みずみずしい', 'あ'.repeat(13)] });
-  assert.ok(/class="b h\d long"/.test(html), 'long クラスがない');
-  assert.ok(/class="b h\d"/.test(html), '短い方に long が付いている');
+test('renderPop(character): 長い文言は字が小さくなる（long クラスは廃止）', () => {
+  // 以前は 13字以上に long クラスを付けて CSS で縮めていたが、
+  // 文字サイズをスロットの寸法と字数から算出するようになったので不要になった
+  const fs = (text) => {
+    const m = new RegExp('class="b h\\d t-\\w+" style="[^"]*font-size:min\\(([\\d.]+)cqw')
+      .exec(chara({}, { 吹き出し: [text] }));
+    assert.ok(m, text + ' で文字サイズが出ていない');
+    return Number(m[1]);
+  };
+  assert.ok(fs('あ'.repeat(16)) < fs('みずみずしい'), '長い文言が小さくなっていない');
+  assert.ok(!/ long"/.test(chara()), 'long クラスが残っている');
 });
 
 test('renderPop(character): キャラ画像はデータURIのみ許可・無ければ nofig', () => {
@@ -712,25 +798,32 @@ test('renderPop: 未知の種別は従来どおり throw する', () => {
 });
 
 test('renderPop(character): 袋文字は字数に応じて縮む（nowrap の横はみ出し防止）', () => {
-  // 4文字以下は上限 34cqw、5文字以上は 22cqw。短い商品名で紙面が余るのを避ける
-  assert.ok(chara({}, { 商品名: 'なし' }).includes('font-size:calc(34cqw'), '短い名前が大きくならない');
-  assert.ok(chara({}, { 商品名: '幸水梨' }).includes('font-size:calc(29.3cqw'), '3文字は 88/3 で頭打ち');
-  assert.ok(chara({}, { 商品名: 'とうもろこし' }).includes('font-size:calc(14.6cqw'), '6文字は 88/6');
-  // どの字数でも 字数×サイズ が 88cqw を超えない
+  // 題字帯に収める。上限は 21cqw（キャラ有り）。袋文字のフチが左右に 4cqw 張り出すので
+  // 字数×サイズは 90-4=86cqw に収める
+  const size = (name, over) => {
+    const html = chara(over || {}, { 商品名: name });
+    const m = /class="main" style="font-size:calc\(([\d.]+)cqw/.exec(html);
+    assert.ok(m, name + ' で題字のサイズが出ていない');
+    return Number(m[1]);
+  };
+  assert.strictEqual(size('なし'), 21, '短い名前が上限まで大きくならない');
+  assert.strictEqual(size('幸水梨'), 21, '3文字も上限で頭打ち');
+  assert.ok(size('とうもろこし') < 21, '6文字は上限より小さくなる');
+  // どの字数でも 字数×サイズ がフチの逃げを引いた幅を超えない
   [1, 2, 3, 4, 5, 6, 8, 12, 20].forEach((n) => {
-    const m = chara({}, { 商品名: 'あ'.repeat(n) }).match(/font-size:calc\(([\d.]+)cqw/);
-    assert.ok(m, n + '文字でサイズが出ていない');
-    assert.ok(Number(m[1]) * n <= 88.1, n + '文字で 88cqw を超える: ' + m[1]);
+    assert.ok(size('あ'.repeat(n)) * n <= 86.1, n + '文字で 86cqw を超える');
   });
 });
 
-test('renderPop(character): キャラ無しは見出しを中央まで広げる', () => {
-  const withFig = chara({}, { 商品名: '梨' }).match(/font-size:calc\(([\d.]+)cqw/)[1];
-  const noFig = chara({}, { 商品名: '梨', キャライラスト: '' }).match(/font-size:calc\(([\d.]+)cqw/)[1];
-  assert.ok(Number(noFig) > Number(withFig), 'キャラ無しで見出しが大きくなっていない');
-  // キャラ無しでもはみ出さない
-  const m = chara({}, { 商品名: 'とうもろこし', キャライラスト: '' }).match(/font-size:calc\(([\d.]+)cqw/)[1];
-  assert.ok(Number(m) * 6 <= 88.1, 'キャラ無し6文字で 88cqw を超える: ' + m);
+test('renderPop(character): キャラ無しは題字を大きくする（題字が主役になる）', () => {
+  const withFig = /class="main" style="font-size:calc\(([\d.]+)cqw/.exec(chara({}, { 商品名: '梨' }))[1];
+  const titleSize = (over) =>
+    Number(/class="main" style="font-size:calc\(([\d.]+)cqw/.exec(chara({}, over))[1]);
+  const noFig = titleSize({ 商品名: '梨', キャライラスト: '' });
+  assert.ok(noFig > Number(withFig), 'キャラ無しで題字が大きくなっていない');
+  // キャラ無しでもはみ出さない（フチの逃げ 4cqw を引いた 86cqw に収める）
+  assert.ok(titleSize({ 商品名: 'とうもろこし', キャライラスト: '' }) * 6 <= 86.1,
+    'キャラ無し6文字で 86cqw を超える');
 });
 
 test('renderPop(character): 吹き出し0件は nobubbles クラスで中央を全幅にする', () => {
@@ -752,18 +845,32 @@ test('renderPop(character): キャラ無しの見出しはキャラ有りより�
   });
 });
 
-test('renderPop(character): 切り口の印を出し、下段が空になるのを防ぐ', () => {
+test('renderPop(character): 価格もひとことも無いときは下段を出さず切り口を角の印にする', () => {
+  // バッジだけのために下段を残すと、左下に小さな箱が取り残されて紙面の下 1/4 が空く
+  // （価格もひとことも任意なので、実運用ではこの形が珍しくない）
   const html = chara({}, { 価格: '', 生産者のひとこと: '' });
-  assert.ok(html.includes('chara-foot'), '切り口があるのに下段が消えている');
-  assert.ok(html.includes('cbadge'), '切り口の印が出ていない');
+  assert.ok(!html.includes('chara-foot'), '中身が切り口だけなのに下段が出ている');
+  assert.ok(html.includes('cstamp'), '角の印が出ていない');
   assert.ok(html.includes('食感'));
+  assert.ok(html.includes('pop chara c1') && / nofoot/.test(html), 'ルートに nofoot が付いていない');
+  // 価格があるときは従来どおり下段にバッジを置く
+  const withPrice = chara({}, { 価格: '480', 生産者のひとこと: '' });
+  assert.ok(withPrice.includes('chara-foot') && withPrice.includes('cbadge'));
+  assert.ok(!withPrice.includes('cstamp'), '下段があるのに角の印も出ている');
   // 商品型と同じく adjust.badge で消せる
   const off = t.renderPop({ ...charaContent, adjust: { badge: false },
     fields: { ...charaContent.fields, 価格: '', 生産者のひとこと: '' } });
-  assert.ok(!off.includes('cbadge'), 'badge:false で消えていない');
+  assert.ok(!off.includes('cbadge') && !off.includes('cstamp'), 'badge:false で消えていない');
   assert.ok(!off.includes('chara-foot'), '中身が無いのに下段が出ている');
-  // 切り口が無いときも出さない
-  const none = t.renderPop({ ...charaContent, catchAngle: '',
-    fields: { ...charaContent.fields, 価格: '', 生産者のひとこと: '' } });
-  assert.ok(!none.includes('chara-foot'));
+});
+
+test('charaSlots_: 下段があるぶんリングは上へ詰まる（下段に被らない）', () => {
+  ['c1', 'c2', 'c3'].forEach((v) => {
+    const withFoot = t.charaSlots_(v, 6, true, 48213);
+    const noFoot = t.charaSlots_(v, 6, false, 48213);
+    const bottom = (sl) => Math.max.apply(null, sl.map((x) => x.cy + x.h / 2));
+    assert.ok(bottom(withFoot) < bottom(noFoot), v + ': 下段があるのにリングが詰まらない');
+    // 下段は最下 26cqw を使うので、そこに食い込まないこと
+    assert.ok(bottom(withFoot) <= 141.4 - 26 + 0.1, v + ': リングが下段に食い込む');
+  });
 });
