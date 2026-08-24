@@ -284,10 +284,14 @@
   /* --- 地の絵（自作 SVG）--- */
   /* CSS のグラデーションで水玉やストライプを敷いても「Webページの背景」に見えるだけで、
      参考写真の「クレヨン質感の幹」「川辺の情景」には届かなかった。面で塗って色面積を稼ぐ */
-  .chara-bg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
-  .chara-bg .bg-trunk path { fill: #9a6636; stroke: #5f3a18; stroke-width: .5; }
-  .chara-bg .bg-grain path { fill: none; stroke: #6b4420; stroke-width: .45; opacity: .75; }
-  .chara-bg .bg-ground path { fill: color-mix(in srgb, var(--cg) 42%, #b98a4a); }
+  /* 地の絵は情景の「上」に敷く。下に置くと全面 cover の情景に完全に覆われ、
+     案ごとの地の差（c3の幹・c1の葉・c2の空と丘）が消えて3案が同じに見える
+     （実測で c1↔c2 の視覚差分が 84.6%→26.5% に落ちた）。
+     情景があるときは全面の塗りを出さず、枠と縁だけを重ねる（popTemplates.js 側で制御） */
+  .chara-bg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+  .chara-bg .bg-trunk path { fill: #7a4d24; stroke: #3d2410; stroke-width: 1; }
+  .chara-bg .bg-grain path { fill: none; stroke: #33200e; stroke-width: .7; opacity: .8; }
+  .chara-bg .bg-ground path { fill: color-mix(in srgb, var(--cg) 52%, #8f6534); }
   .chara-bg .bg-grass path { fill: none; stroke: #5d9c4a; stroke-width: .55; }
   .chara-bg .bg-sky rect { fill: color-mix(in srgb, #7fc7e8 34%, #fff); }
   .chara-bg .bg-hill path { fill: color-mix(in srgb, #6fae52 46%, #fff); }
@@ -301,8 +305,14 @@
   /* AI 生成の情景。地の絵の上・吹き出しの下に敷く。
      全面を AI 画像にすると約124dpi で線画や文字は明確に甘いが、柔らかい情景なら
      写真が150dpiで許容されるのと同じ理屈で破綻は目立たない（線画と文字は SVG/HTML のまま） */
+  /* AI が返す情景は淡いので少しだけ濃くする。強度は実機の出力に対して較正した:
+     この値で「濃い色（彩度100以上）の面積」が 9.3%→14% で参考写真（14〜16%）に一致する。
+     これ以上強めると 20%超で過補正になる。
+     なお明暗の幅（142 vs 参考185〜194）はフィルタでは動かない（最強でも146）。
+     参考写真の暗部は黒いタキシードや茶色の幹といった「絵そのもの」が作っているので、
+     ここは生成側の課題であってフィルタで作れるものではない */
   .chara-scene { position: absolute; inset: 0; width: 100%; height: 100%;
-    object-fit: cover; z-index: 1; }
+    object-fit: cover; z-index: 0; filter: saturate(1.08) contrast(1.06) brightness(.98); }
 
   /* --- キャラ --- */
   /* 位置と寸法は popTemplates.js の CHARA_FIG_BOX が inline style で渡す */
@@ -430,13 +440,15 @@
     box-shadow: 0 0 0 .5cqw var(--cg); }
   .pop.chara.has-ac .cbadge { background: var(--ac); box-shadow: 0 0 0 .5cqw var(--ac); }
   /* 下段を出さないときは紙の右上に押した判子の見立てにする。塗りつぶしで色の面積を稼ぐ */
-  /* 下段が無いときの切り口の印。右上は上帯の角の吹き出しと衝突するので紙の下に置く */
-  .chara .cstamp { position: absolute; z-index: 6; bottom: 3cqw; right: 4cqw;
-    display: inline-block; font-weight: 700; font-size: calc(6cqw * var(--fs,1));
-    line-height: 1.1; letter-spacing: .1em; color: #fff; background: var(--cg);
-    border-radius: 50%; padding: 3.4cqw 2.2cqw; transform: rotate(9deg);
-    box-shadow: 0 0 0 .7cqw #fff, 0 0 0 1.3cqw var(--cg); }
-  .pop.chara.has-ac .cstamp { background: var(--ac); box-shadow: 0 0 0 .7cqw #fff, 0 0 0 1.3cqw var(--ac); }
+  /* 下段が無いときの切り口の印。参考写真の「旬菜」に相当する枠付きの角形にして
+     構図に組み込む（円形で右下に浮かせると無関係な飾りに見えた）。
+     キャラの体の脇に置くのも参考写真と同じ */
+  .chara .cstamp { position: absolute; z-index: 6; bottom: 4cqw; left: 5cqw;
+    display: inline-block; font-weight: 700; font-size: calc(6.4cqw * var(--fs,1));
+    line-height: 1.15; letter-spacing: .14em; color: var(--ink); background: #fff;
+    border: .8cqw solid var(--ink); border-radius: .6cqw;
+    padding: 1.4cqw 1.8cqw; transform: rotate(-2deg); }
+  .pop.chara.has-ac .cstamp { border-color: var(--ac); color: var(--ac); }
 
   /* キャラ無しのとき題字を下げてはいけない。リングの上端は popTemplates.js が
      CHARA_TITLE_TOP と題字の実高から計算しており、CSS で動かすと計算と食い違って

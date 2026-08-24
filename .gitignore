@@ -11,3 +11,8 @@ node_modules/
 *.log
 
 # 自動生成物はコミットする（GAS へ push されるため）ので除外しない
+
+# テスト用インタビューのサンプル。正本はナレッジ側
+# （knowledge/02_Projects/hureai/docs/fixtures/pop-interview-samples.md）。
+# リポジトリには GAS ソースと設定のみを置く方針（CLAUDE.md）
+tests/fixtures/

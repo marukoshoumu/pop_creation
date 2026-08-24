@@ -72,8 +72,10 @@ function bubblePath_(shape, seed, vh) {
   return d + 'Z';
 }
 
-/* 輪郭線の目標の太さ（紙幅比 = cqw）。viewBox 単位ではなく紙面上の見た目で揃える */
-var BUBBLE_STROKE_CQW = 0.34;
+/* 輪郭線の目標の太さ（紙幅比 = cqw）。viewBox 単位ではなく紙面上の見た目で揃える。
+   0.34 では A4 で 0.78mm しかなく、参考写真のマーカー線（1.5〜2mm 相当）に対して細い。
+   細い線は暗部を作らないので紙面が淡く見える（実測: 濃い色の面積が参考の 1/3 だった） */
+var BUBBLE_STROKE_CQW = 0.72;
 /* ギザギザは同じ太さだと弱く見えるので少しだけ太くする（旧 .pop.chara.c2 の 1.5 相当） */
 var BUBBLE_STROKE_ROUGH = 1.25;
 
@@ -481,6 +483,10 @@ var SLOT_ROT = 3.4;
 var SLOT_EDGE_CQW = 5;
 /* 行の高さの下限。これを割ると長文が輪郭に収まらなくなる（実測で決めた） */
 var MIN_ROW_H = 13;
+/* 吹き出しは幅のこの倍より縦長にしない。短い文言（実運用は5〜14字）で縦に伸ばしても
+   中身が白いまま大きくなるだけで、実ピクセルのインク率は上がらず「大きい割にスカスカ」
+   に見える（実測で確認）。余った縦は地の絵とキャラに回す */
+var CHARA_BUBBLE_RATIO_MAX = 1.35;
 
 /** スロットを紙面内に収める。揺らぎを掛けたあとに必ず通す */
 function clampSlotX_(cx, w) {
@@ -501,6 +507,11 @@ function charaSlots_(variant, count, hasFoot, seed, ringTop) {
   var rnd = bubbleRand_(Math.abs(Math.floor(Number(seed))) || 1);
   var out = [];
   var nTop = Math.min(n, spec.top.length);
+  /* 上帯の角は固定寸法。題字の脇の空白を埋めるため幅と高さを可変にする案を試したが、
+     縦横比の上限（CHARA_BUBBLE_RATIO_MAX）があるため、題字の隙間を通すために幅を
+     狭めると高さも一緒に制限され、面積はかえって減った。複雑さに見合わないので固定に戻した。
+     題字の脇が空くのは商品名が2字・吹き出しが7字と短いため（参考写真は題字が全幅、
+     角の吹き出しが4行の長文で埋まっている）＝レイアウトではなく内容量の問題 */
   for (var i = 0; i < nTop; i++) {
     var tp = spec.top[i];
     out.push({ cx: bubbleFmt_(clampSlotX_(tp.cx, tp.w)), cy: tp.cy, w: tp.w, h: tp.h,
@@ -527,8 +538,11 @@ function charaSlots_(variant, count, hasFoot, seed, ringTop) {
     var per = [];
     for (var ci = 0; ci < cols; ci++) per.push(Math.floor(rest / cols) + (ci < rest % cols ? 1 : 0));
     var maxRows = Math.max.apply(null, per);
-    // 行の高さは帯を行数で割る。ただし箱が細長くならないよう rowH で上限を掛ける
-    var rowH = Math.min(spec.rowH, (bottom - top) / maxRows - 1.5);
+    /* 件数が少ないときは箱を大きくする。上限を固定にすると、リングに1件しか無いのに
+       3行ぶんの大きさのまま置かれ、帯の残りが丸ごと空く（実測: 空白の塊 17%）。
+       参考写真は8〜9件で埋まっているので、少件数では1枚を大きくして埋めるしかない */
+    var few = maxRows <= 1 ? 1.45 : maxRows === 2 ? 1.18 : 1;
+    var rowH = Math.min(spec.rowH * few, (bottom - top) / maxRows - 1.5);
     // 行間。縦の揺らぎはこの半分までに抑える。行間を超えて揺らすと隣の行と重なる
     var rowGap = maxRows > 1 ? (bottom - top - maxRows * rowH) / (maxRows - 1) : 0;
     var jy = Math.max(0, Math.min(SLOT_JITTER_Y, rowGap / 2 - 0.5));
@@ -539,7 +553,8 @@ function charaSlots_(variant, count, hasFoot, seed, ringTop) {
         var cy = rows === 1 ? top + (bottom - top) * 0.38
           : top + rowH / 2 + ((bottom - top - rowH) * r) / (rows - 1);
         var idx = out.length;
-        var w = spec.cols[c2].w;
+        // 縦横比の上限（CHARA_BUBBLE_RATIO_MAX）を超えないよう幅も一緒に広げる
+        var w = Math.min(spec.cols[c2].w * few, PAPER_W - 2 * SLOT_EDGE_CQW);
         out.push({
           cx: bubbleFmt_(clampSlotX_(spec.cols[c2].cx + (rnd() - 0.5) * 2 * SLOT_JITTER_X, w)),
           cy: bubbleFmt_(cy + (rnd() - 0.5) * 2 * jy),
@@ -627,7 +642,7 @@ function grassTuft_(x, baseY, h, seed) {
  * 案ごとの地の絵。返すのは .pop の直下に敷く1枚の SVG。
  * 塗りの面積を稼ぐのが目的なので、線画ではなく面で描く。
  */
-function charaGroundSvg_(variant, seed) {
+function charaGroundSvg_(variant, seed, hasScene) {
   var s = Math.abs(Math.floor(Number(seed))) || 1;
   var vb = '0 0 ' + PAPER_W + ' ' + bubbleFmt_(PAPER_H);
   var g = '';
@@ -645,18 +660,22 @@ function charaGroundSvg_(variant, seed) {
     for (var i = 0; i < 7; i++) g += grassTuft_(10 + i * 13, PAPER_H - 12, 7, s + i * 41);
     g += '</g>';
   } else if (variant === 'c2') {
-    // 情景の下地: 空の帯・遠くの丘・地面。AI 生成の情景を重ねるときの受け皿も兼ねる
-    g += '<g class="bg-sky"><rect x="0" y="0" width="' + PAPER_W + '" height="' +
-      bubbleFmt_(PAPER_H * 0.66) + '"/></g>';
-    // 太陽と雲。空が単色だと情景に見えない
-    g += '<g class="bg-sun"><circle cx="' + bubbleFmt_(PAPER_W - 14) + '" cy="30" r="9"/></g>';
-    g += '<g class="bg-cloud"><ellipse cx="20" cy="26" rx="11" ry="5"/>' +
-      '<ellipse cx="28" cy="23" rx="8" ry="4.5"/>' +
-      '<ellipse cx="62" cy="18" rx="9" ry="4"/></g>';
-    g += '<g class="bg-hill"><path d="M0,' + bubbleFmt_(PAPER_H * 0.62) +
-      ' Q25,' + bubbleFmt_(PAPER_H * 0.52) + ' 50,' + bubbleFmt_(PAPER_H * 0.61) +
-      ' Q78,' + bubbleFmt_(PAPER_H * 0.7) + ' ' + PAPER_W + ',' + bubbleFmt_(PAPER_H * 0.6) +
-      ' L' + PAPER_W + ',' + bubbleFmt_(PAPER_H) + ' L0,' + bubbleFmt_(PAPER_H) + 'Z"/></g>';
+    // 情景の下地: 空の帯・遠くの丘・地面。
+    // AI 情景を敷くときは全面の塗り（空・丘）を出さない。情景を隠してしまい、
+    // 案ごとの地の差が消えて3案が同じに見える（実測で差分 84.6%→26.5% に落ちた）
+    if (!hasScene) {
+      g += '<g class="bg-sky"><rect x="0" y="0" width="' + PAPER_W + '" height="' +
+        bubbleFmt_(PAPER_H * 0.66) + '"/></g>';
+      // 太陽と雲。空が単色だと情景に見えない
+      g += '<g class="bg-sun"><circle cx="' + bubbleFmt_(PAPER_W - 14) + '" cy="30" r="9"/></g>';
+      g += '<g class="bg-cloud"><ellipse cx="20" cy="26" rx="11" ry="5"/>' +
+        '<ellipse cx="28" cy="23" rx="8" ry="4.5"/>' +
+        '<ellipse cx="62" cy="18" rx="9" ry="4"/></g>';
+      g += '<g class="bg-hill"><path d="M0,' + bubbleFmt_(PAPER_H * 0.62) +
+        ' Q25,' + bubbleFmt_(PAPER_H * 0.52) + ' 50,' + bubbleFmt_(PAPER_H * 0.61) +
+        ' Q78,' + bubbleFmt_(PAPER_H * 0.7) + ' ' + PAPER_W + ',' + bubbleFmt_(PAPER_H * 0.6) +
+        ' L' + PAPER_W + ',' + bubbleFmt_(PAPER_H) + ' L0,' + bubbleFmt_(PAPER_H) + 'Z"/></g>';
+    }
     g += '<g class="bg-ground"><path d="M0,' + bubbleFmt_(PAPER_H - 22) +
       ' Q50,' + bubbleFmt_(PAPER_H - 30) + ' ' + PAPER_W + ',' + bubbleFmt_(PAPER_H - 20) +
       ' L' + PAPER_W + ',' + bubbleFmt_(PAPER_H) + ' L0,' + bubbleFmt_(PAPER_H) + 'Z"/></g>';
@@ -666,7 +685,9 @@ function charaGroundSvg_(variant, seed) {
   } else {
     // c1: 上下に色の帯を通し、間に葉を散らす（参考写真#1 の地の作り）。
     // 帯を細くすると色画素率が参考の 1/3 に落ちる（実測）。面で塗るのが要点
-    g += '<g class="bg-band"><path d="M0,0 L' + PAPER_W + ',0 L' + PAPER_W + ',42 Q50,50 0,42Z"/></g>';
+    if (!hasScene) {
+      g += '<g class="bg-band"><path d="M0,0 L' + PAPER_W + ',0 L' + PAPER_W + ',42 Q50,50 0,42Z"/></g>';
+    }
     g += '<g class="bg-ground"><path d="M0,' + bubbleFmt_(PAPER_H - 26) +
       ' Q50,' + bubbleFmt_(PAPER_H - 34) + ' ' + PAPER_W + ',' + bubbleFmt_(PAPER_H - 25) +
       ' L' + PAPER_W + ',' + bubbleFmt_(PAPER_H) + ' L0,' + bubbleFmt_(PAPER_H) + 'Z"/></g>';
@@ -943,14 +964,21 @@ function outlinedHtml_(cls, text, size) {
     '<span class="o1">' + e + '</span></div>';
 }
 
+/* 吹き出しがこの件数以下なら、キャラを大きくして紙面を埋める。
+   参考写真は8〜9件で埋まっているので、少件数では主役を大きくするしかない */
+var CHARA_FIG_FEW_COUNT = 4;
+var CHARA_FIG_FEW_SCALE = 1.16;
+
 /** キャラ画像。データURI以外は描かない（外部URL・javascript: の埋め込みを防ぐ） */
-function charaFigHtml_(f, variant) {
+function charaFigHtml_(f, variant, bubbleCount) {
   var src = String(f.キャライラスト || '');
   if (src.indexOf('data:image/') !== 0) return '';
   var b = CHARA_FIG_BOX[variant] || CHARA_FIG_BOX.c1;
-  return '<div class="chara-mid" style="left:' + bubbleFmt_(b.cx - b.w / 2) + 'cqw;top:' +
-    bubbleFmt_(b.cy - b.h / 2) + 'cqw;width:' + bubbleFmt_(b.w) + 'cqw;height:' +
-    bubbleFmt_(b.h) + 'cqw"><img class="chara-fig" src="' + escapeHtml(src) + '" alt=""></div>';
+  var k = Number(bubbleCount) <= CHARA_FIG_FEW_COUNT ? CHARA_FIG_FEW_SCALE : 1;
+  var w = Math.min(b.w * k, PAPER_W - 4), h = Math.min(b.h * k, PAPER_H - b.cy + b.h / 2 - 2);
+  return '<div class="chara-mid" style="left:' + bubbleFmt_(Math.max(2, b.cx - w / 2)) + 'cqw;top:' +
+    bubbleFmt_(b.cy - h / 2) + 'cqw;width:' + bubbleFmt_(w) + 'cqw;height:' +
+    bubbleFmt_(h) + 'cqw"><img class="chara-fig" src="' + escapeHtml(src) + '" alt=""></div>';
 }
 
 /**
@@ -963,11 +991,22 @@ function renderCharacter_(c) {
   var v = CHARACTER_SHAPES[c.variant] ? c.variant : 'c1';
   var shape = CHARACTER_SHAPES[v];
   var seed = Math.abs(Math.floor(Number(c.roughSeed))) || 1;
+  /* キャッチは吹き出しを含む fields から「原文の語彙を保って」抜くので、
+     構造的に必ず吹き出しの部分文字列になる（実機の3案すべてで
+     「ジューシー」「水分補給にぴったり」「ビタミン豊富」が見出しと吹き出しに二重に出た）。
+     キャッチのほうが大きく出るので、重複する吹き出しを落とす。
+     文言は見出しとして残るため紙面から情報は失われない */
+  var catchText = String(c.catch == null ? '' : c.catch).replace(/\s+/g, '');
   var list = (Array.isArray(f.吹き出し) ? f.吹き出し : [])
     .map(function (s) { return typeof s === 'string' ? s.trim() : ''; })
-    .filter(function (s) { return s !== ''; });
+    .filter(function (s) { return s !== ''; })
+    .filter(function (s) {
+      if (!catchText) return true;
+      var bare = s.replace(/\s+/g, '');
+      return catchText.indexOf(bare) < 0 && bare.indexOf(catchText) < 0;
+    });
   var words = Array.isArray(f.強調語) ? f.強調語 : [];
-  var fig = charaFigHtml_(f, v);
+  var fig = charaFigHtml_(f, v, list.length);
 
   var q = stripQuotes_(f.生産者のひとこと);
   var who = f.生産者 ? escapeHtml(f.生産者) : '生産者';
@@ -1025,8 +1064,8 @@ function renderCharacter_(c) {
     '<div class="pop chara ' + v + ' ' + themeClass_(c) + accentClass_(c) + frameClass_(c) +
       (fig ? '' : ' nofig') + (list.length ? '' : ' nobubbles') +
       (hasFoot ? '' : ' nofoot') + '"' + fsStyle_(c) + '>',
-    charaGroundSvg_(v, seed),
     charaSceneHtml_(f),
+    charaGroundSvg_(v, seed, !!charaSceneHtml_(f)),
     stamp,
     fig,
     '<div class="chara-ring">' + bubbles + '</div>',
