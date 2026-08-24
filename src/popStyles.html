@@ -335,11 +335,15 @@
 
   /* 吹き出しの色。参考の手書きPOPは吹き出しごとに色を変えている。
      文字は黒のままにして読みやすさを保ち、線と塗りと強調語だけに色を使う */
-  .chara .b.h0 { --bc: #d33a2c; }
-  .chara .b.h1 { --bc: #2f7d4f; }
-  .chara .b.h2 { --bc: #e8730c; }
-  .chara .b.h3 { --bc: #c9457c; }
-  .pop.chara.has-ac .b { --bc: var(--ac); }
+  /* 吹き出しごとに色を変える（参考の手書きPOPと同じ）。色あい指定時も4色を保ったまま
+     指定色に寄せる。全部を同色にすると吹き出しごとの色分けが消えて賑やかさが失われ、
+     「色あいを変えても意味がない」と見える（実機の評価） */
+  .chara .b.h0 { --bh: #d33a2c; }
+  .chara .b.h1 { --bh: #2f7d4f; }
+  .chara .b.h2 { --bh: #e8730c; }
+  .chara .b.h3 { --bh: #c9457c; }
+  .chara .b { --bc: var(--bh, var(--ink)); }
+  .pop.chara.has-ac .b { --bc: color-mix(in srgb, var(--ac) 62%, var(--bh, var(--ink))); }
   .chara .b, .chara-quote { color: var(--ink); }
   /* 強調語は色＋下敷き。padding は付けない（要素境界が改行位置になり文節の途中で折れる） */
   .chara .b em, .chara-quote em { font-style: normal; color: var(--bc, var(--red));
@@ -372,11 +376,13 @@
   /* 参考写真の見出しは「小さい前置き＋極大の強調句＋極大の商品名」の3段で、
      段ごとに大きさも色も違う（みんなだいすき!／あま〜い／とうもろこし!!）。
      キャッチを小さく1行置くだけでは「ラベル」に見えて「叫び」にならない */
-  /* 上帯: 幅を狭めて左右の角の吹き出しを避ける（全幅にすると必ず衝突する） */
-  .chara-lead { position: absolute; z-index: 6; top: 2.5cqw;
-    left: 50%; width: 34cqw; margin-left: -17cqw; text-align: center; }
-  /* 題字帯: 商品名の袋文字。ここだけ全幅を使う */
-  .chara-title { position: absolute; z-index: 6; top: 27cqw; left: 2cqw; right: 2cqw;
+  /* 上帯: 全幅を使う。34cqw に押し込んでいたが、word-break: auto-phrase は
+     「甘くて美味しい」のような1文節を折らないので1行のまま溢れ、左右の角の吹き出しに
+     被った（実機で確認）。角の吹き出しは題字帯へ下げてある */
+  .chara-lead { position: absolute; z-index: 6; top: 2.5cqw; left: 2cqw; right: 2cqw;
+    text-align: center; }
+  /* 題字帯: 商品名の袋文字。top は popTemplates.js が上帯の実高から計算して渡す */
+  .chara-title { position: absolute; z-index: 6; left: 2cqw; right: 2cqw;
     text-align: center; }
   .chara-lead .lead { font-weight: 700; color: var(--ink); letter-spacing: .02em;
     line-height: 1.15; text-wrap: balance; }
@@ -449,6 +455,20 @@
     border: .8cqw solid var(--ink); border-radius: .6cqw;
     padding: 1.4cqw 1.8cqw; transform: rotate(-2deg); }
   .pop.chara.has-ac .cstamp { border-color: var(--ac); color: var(--ac); }
+
+  /* 枠線: 共通の .pop.frame-* は border 4px（絶対値）で、A4 でも縮小プレビューでも
+     紙の端の細い線にしかならず、全面情景の下では見えない。キャラ型は cqw 基準の
+     太い枠を紙の内側に描いて、選んだ効果が分かるようにする。
+     border ではなく inset の box-shadow にするのは、border だと aspect-ratio と
+     box-sizing の兼ね合いで内容の座標系（1cqw = 紙幅1%）がずれるため */
+  .pop.chara.frame-hand { box-shadow: inset 0 0 0 1.6cqw var(--ac, var(--cg)); }
+  .pop.chara.frame-double {
+    box-shadow: inset 0 0 0 .8cqw var(--ac, var(--cg)),
+      inset 0 0 0 1.8cqw #fff, inset 0 0 0 2.6cqw var(--ac, var(--cg)); }
+  .pop.chara.frame-dash { box-shadow: none; }
+  .pop.chara.frame-dash::after { content: ''; position: absolute; z-index: 7;
+    inset: 1.4cqw; border: .8cqw dashed var(--ac, var(--cg)); pointer-events: none; }
+  .pop.chara.frame-none { box-shadow: none; }
 
   /* キャラ無しのとき題字を下げてはいけない。リングの上端は popTemplates.js が
      CHARA_TITLE_TOP と題字の実高から計算しており、CSS で動かすと計算と食い違って

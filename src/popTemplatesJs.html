@@ -423,6 +423,9 @@ var CHARA_TITLE_TOP = 27;
 var CHARA_RING_TOP = 50;
 var CHARA_RING_BOTTOM = 138;
 var CHARA_FOOT_H = 26;
+/* 題字の幅の上限。左右の角に吹き出しを置くので全幅は使えない
+   （参考写真#3 も題字の両脇に吹き出しがある） */
+var CHARA_TITLE_W_MAX = 90;
 
 /* 吹き出しの階層。参考写真は主・副・小で大きさが3倍近く開く。
  * 均等に置くと（実測で大きさ比1.4倍）どれも目に留まらない。 */
@@ -440,7 +443,6 @@ var BUBBLE_TIER_SCALE = { main: 1, sub: 0.84, small: 0.72 };
  */
 /**
  * 案ごとの配置仕様。
- *   top  … 上帯の左右の角に置く固定スロット（キャッチを挟む。参考写真#1 の構造）
  *   cols … リングの列。件数を列に振り、帯の中で等間隔に配る
  *   band … リングの上端・下端（下段があるときは charaSlots_ が詰める）
  *
@@ -450,19 +452,16 @@ var BUBBLE_TIER_SCALE = { main: 1, sub: 0.84, small: 0.72 };
 var CHARA_RING_SPEC = {
   /* c1: キャラ中央・吹き出しは左右2列（参考写真#1 梨ちゃん相当） */
   c1: {
-    top: [{ cx: 17, cy: 15, w: 26, h: 24 }, { cx: 83, cy: 15, w: 26, h: 24 }],
-    cols: [{ cx: 16, w: 28 }, { cx: 84, w: 28 }], minCols: 2,
+    cols: [{ cx: 16, w: 30 }, { cx: 84, w: 30 }], minCols: 2,
     band: [58, 134], rowH: 23,
   },
   /* c2: 情景の中に立つ。吹き出しは紙の縁へ寄せ、中央はキャラと情景に明け渡す */
   c2: {
-    top: [{ cx: 17, cy: 14, w: 26, h: 22 }, { cx: 83, cy: 15, w: 26, h: 22 }],
-    cols: [{ cx: 15, w: 28 }, { cx: 85, w: 28 }], minCols: 2,
+    cols: [{ cx: 15, w: 30 }, { cx: 85, w: 30 }], minCols: 2,
     band: [56, 132], rowH: 21,
   },
   /* c3: キャラ左寄せ・吹き出しは右に縦積み（参考写真#3 とうもろこし紳士相当） */
   c3: {
-    top: [{ cx: 17, cy: 15, w: 26, h: 22 }, { cx: 83, cy: 15, w: 26, h: 22 }],
     cols: [{ cx: 76, w: 38 }, { cx: 17, w: 26 }], minCols: 1,
     band: [56, 134], rowH: 25,
   },
@@ -470,11 +469,37 @@ var CHARA_RING_SPEC = {
 
 /* キャラの置き場所（案ごと）。cx/cy は中心、w/h は最大の入る枠。
    参考写真のキャラは紙幅の35〜45%あり、我々の 29.7% では小さすぎた */
+/* 吹き出しを全件リングに置くようになったので、キャラは左右の列に幅を譲る。
+   広く取ると列が食い込み制限で細くなり、文字が小さくなる（実測でこれが効いた） */
 var CHARA_FIG_BOX = {
-  c1: { cx: 50, cy: 96, w: 48, h: 84 },
-  c2: { cx: 50, cy: 94, w: 58, h: 88 },
-  c3: { cx: 30, cy: 94, w: 52, h: 86 },
+  c1: { cx: 50, cy: 96, w: 42, h: 84 },
+  c2: { cx: 50, cy: 94, w: 52, h: 88 },
+  c3: { cx: 30, cy: 94, w: 46, h: 86 },
 };
+
+/* 列が増えるときのキャラの枠。c3 は「キャラ左・吹き出し右1列」が骨格なので、
+   件数が増えて左に列を足すとキャラに必ず重なる（実測 11.8cqw 食い込んだ）。
+   列を足すときだけキャラを右に寄せて細くし、左に列の場所を作る */
+var CHARA_FIG_BOX_WIDE = {
+  c3: { cx: 40, cy: 94, w: 38, h: 86 },
+};
+
+/**
+ * リングに必要な列数。キャラの枠を決める前に知る必要があるので、
+ * charaSlots_ と同じ規則を独立して計算する（figBox に依存しない部分だけ）。
+ */
+function charaColsNeeded_(variant, count, hasFoot) {
+  var spec = CHARA_RING_SPEC[variant] || CHARA_RING_SPEC.c1;
+  var rest = Math.max(0, Math.floor(Number(count)) || 0);
+  if (rest <= 0) return spec.minCols || spec.cols.length;
+  var bottom = hasFoot === false ? spec.band[1] : spec.band[1] - CHARA_FOOT_H;
+  var top = spec.band[0];
+  var minCols = spec.minCols || spec.cols.length;
+  for (var k = minCols; k <= spec.cols.length; k++) {
+    if (Math.min(spec.rowH, (bottom - top) / Math.ceil(rest / k) - 1.5) >= MIN_ROW_H) return k;
+  }
+  return spec.cols.length;
+}
 
 /* 位置と傾きの揺らぎ。すべて軸に揃うと「置いただけ」に見えるので seed で崩す */
 var SLOT_JITTER_X = 3.5;
@@ -498,28 +523,43 @@ function clampSlotX_(cx, w) {
   return Math.min(hi, Math.max(lo, cx));
 }
 
+/* 吹き出しがキャラの枠に食い込んでよい深さ。参考写真も吹き出しがキャラの輪郭に
+   少し重なっているが、深く入ると顔や手を覆って絵が読めない
+   （実測で 24cqw 食い込み、キャラの腕が隠れた） */
+var SLOT_FIG_BITE_CQW = 7;
+
+/**
+ * キャラの枠に深く食い込まないよう幅を詰める。
+ * キャラは中央寄り、吹き出しは左右の縁にあるので、内側の辺だけを見る。
+ */
+function fitSlotToFig_(cx, w, fig) {
+  if (!fig) return { cx: cx, w: w };
+  var figL = fig.cx - fig.w / 2 + SLOT_FIG_BITE_CQW;
+  var figR = fig.cx + fig.w / 2 - SLOT_FIG_BITE_CQW;
+  if (figL >= figR) return { cx: cx, w: w };
+  var l = cx - w / 2, r = cx + w / 2;
+  if (cx <= fig.cx && r > figL) r = Math.max(l + 12, figL);        // 左側のスロット
+  else if (cx > fig.cx && l < figR) l = Math.min(r - 12, figR);    // 右側のスロット
+  var w2 = r - l;
+  return { cx: clampSlotX_(l + w2 / 2, w2), w: w2 };
+}
+
 /**
  * 案・件数・下段の有無からスロットを配る。
  * 先頭2件は上帯の角（参考写真の構造）、残りをリングの列に等間隔で配る。
  * 傾きと位置の揺らぎは seed 固定なので、再印刷しても同じ紙面になる。
  */
-function charaSlots_(variant, count, hasFoot, seed, ringTop) {
+function charaSlots_(variant, count, hasFoot, seed, ringTop, figBox, fontScale) {
   var spec = CHARA_RING_SPEC[variant] || CHARA_RING_SPEC.c1;
   var n = Math.max(0, Math.floor(Number(count)) || 0);
   var rnd = bubbleRand_(Math.abs(Math.floor(Number(seed))) || 1);
+  /* 上帯の角にスロットを置くのは止めた。題字・強調句・角の吹き出しが上部の幅を争い、
+     「文字を大きく」すると題字が広がって角の吹き出しが逆に小さくなるという矛盾が出た
+     （実測で 3.3→2.6cqw と逆転した）。さらに題字の幅を避ける計算が必要で、
+     字数によって被る経路が残っていた。帯を素直に積み（上帯 → 題字帯 → リング）、
+     吹き出しは全件リングに配る。題字が全幅を使えるので短い商品名でも紙面を埋めやすい */
   var out = [];
-  var nTop = Math.min(n, spec.top.length);
-  /* 上帯の角は固定寸法。題字の脇の空白を埋めるため幅と高さを可変にする案を試したが、
-     縦横比の上限（CHARA_BUBBLE_RATIO_MAX）があるため、題字の隙間を通すために幅を
-     狭めると高さも一緒に制限され、面積はかえって減った。複雑さに見合わないので固定に戻した。
-     題字の脇が空くのは商品名が2字・吹き出しが7字と短いため（参考写真は題字が全幅、
-     角の吹き出しが4行の長文で埋まっている）＝レイアウトではなく内容量の問題 */
-  for (var i = 0; i < nTop; i++) {
-    var tp = spec.top[i];
-    out.push({ cx: bubbleFmt_(clampSlotX_(tp.cx, tp.w)), cy: tp.cy, w: tp.w, h: tp.h,
-      rot: bubbleFmt_((rnd() - 0.5) * 2 * SLOT_ROT), tier: i === 0 ? 'main' : 'sub' });
-  }
-  var rest = n - nTop;
+  var rest = n;
   if (rest > 0) {
     var bottom = hasFoot === false ? spec.band[1] : spec.band[1] - CHARA_FOOT_H;
     // 上端は題字の実高から決める。固定値だと短い商品名では題字に被り、
@@ -544,23 +584,41 @@ function charaSlots_(variant, count, hasFoot, seed, ringTop) {
        3行ぶんの大きさのまま置かれ、帯の残りが丸ごと空く（実測: 空白の塊 17%）。
        参考写真は8〜9件で埋まっているので、少件数では1枚を大きくして埋めるしかない */
     var few = maxRows <= 1 ? 1.45 : maxRows === 2 ? 1.18 : 1;
-    var rowH = Math.min(spec.rowH * few, (bottom - top) / maxRows - 1.5);
+    /* 文字の大きさ（--fs）は箱に掛ける。吹き出しの文字は箱から自動算出しているので、
+       文字側に --fs を掛けても輪郭を越えるだけで効かない（min() で頭打ちにしていた）。
+       箱を伸縮させれば文字も追従する。帯は固定なので、行が詰まっているときは
+       上限に当たって伸びない（物理的な限界。そのぶん題字と下段が大きくなる） */
+    var fs = Number(fontScale) > 0 ? Number(fontScale) : 1;
+    var rowH = Math.min(spec.rowH * few * fs, (bottom - top) / maxRows - 1.5);
     // 行間。縦の揺らぎはこの半分までに抑える。行間を超えて揺らすと隣の行と重なる
     var rowGap = maxRows > 1 ? (bottom - top - maxRows * rowH) / (maxRows - 1) : 0;
     var jy = Math.max(0, Math.min(SLOT_JITTER_Y, rowGap / 2 - 0.5));
     for (var c2 = 0; c2 < cols; c2++) {
       var rows = per[c2];
+      /* 幅は列ごとに1回決める。揺らぎを掛けた cx から個別に食い込みを詰めると、
+         同じ列でも幅が変わって文字サイズがばらついた（実測 3.6cqw と 4.4cqw が混在）。
+         幅を決めたあと、キャラに食い込まない範囲で cx だけ揺らす */
+      var wNom = Math.min(spec.cols[c2].w * few * fs, PAPER_W - 2 * SLOT_EDGE_CQW);
+      var fixed = fitSlotToFig_(clampSlotX_(spec.cols[c2].cx, wNom), wNom, figBox);
+      var colW = fixed.w;
+      // 揺らぎの範囲: 紙の端と、キャラの食い込み限界の内側
+      var jxLo = SLOT_EDGE_CQW + colW / 2, jxHi = PAPER_W - SLOT_EDGE_CQW - colW / 2;
+      if (figBox) {
+        if (fixed.cx <= figBox.cx) jxHi = Math.min(jxHi, figBox.cx - figBox.w / 2 + SLOT_FIG_BITE_CQW - colW / 2);
+        else jxLo = Math.max(jxLo, figBox.cx + figBox.w / 2 - SLOT_FIG_BITE_CQW + colW / 2);
+      }
       for (var r = 0; r < rows; r++) {
         // 帯の中で等間隔。1件なら少し上寄り（真ん中だと上下に大きな空きが残る）
         var cy = rows === 1 ? top + (bottom - top) * 0.38
           : top + rowH / 2 + ((bottom - top - rowH) * r) / (rows - 1);
         var idx = out.length;
-        // 縦横比の上限（CHARA_BUBBLE_RATIO_MAX）を超えないよう幅も一緒に広げる
-        var w = Math.min(spec.cols[c2].w * few, PAPER_W - 2 * SLOT_EDGE_CQW);
+        var jx = fixed.cx + (rnd() - 0.5) * 2 * SLOT_JITTER_X;
         out.push({
-          cx: bubbleFmt_(clampSlotX_(spec.cols[c2].cx + (rnd() - 0.5) * 2 * SLOT_JITTER_X, w)),
+          cx: bubbleFmt_(jxLo <= jxHi ? Math.min(jxHi, Math.max(jxLo, jx)) : fixed.cx),
           cy: bubbleFmt_(cy + (rnd() - 0.5) * 2 * jy),
-          w: w, h: bubbleFmt_(rowH),
+          w: bubbleFmt_(colW),
+          // 縦横比の上限を超えると細長い短冊になる
+          h: bubbleFmt_(Math.min(rowH, colW * CHARA_BUBBLE_RATIO_MAX)),
           rot: bubbleFmt_((rnd() - 0.5) * 2 * SLOT_ROT),
           // 上のほうが大きい。参考写真も上段の吹き出しが一番大きい
           tier: idx < 3 ? 'sub' : 'small',
@@ -760,8 +818,11 @@ var BUBBLE_FS_MAX = 7;
 var BUBBLE_FS_STEP = 0.1;
 var BUBBLE_MAX_LINES = 5;
 /* 1行の最小字数。これを下回ると単語の途中で折れて読みにくくなる
-   （実測: 3字幅にすると「たっぷり」が「たっぷ／り」に割れた） */
+   （実測: 3字幅にすると「たっぷり」が「たっぷ／り」に割れた）。
+   ただし固定 4 にすると 6字が2行に折れず1行で幅に張り付き、16字（4行に折れる）より
+   小さくなる逆転が起きた（6字 3.7cqw < 16字 3.8cqw）。字数の半分までは許す */
 var BUBBLE_MIN_PER_LINE = 4;
+var BUBBLE_MIN_PER_LINE_FLOOR = 3;
 /* 楕円の判定に持たせる安全率。word-break:auto-phrase は文節で折るので、
    指定した折返し幅より手前で改行して行数が1行増えることがある */
 var BUBBLE_FIT_MARGIN = 0.93;
@@ -791,7 +852,9 @@ function bubbleTextFit_(text, box, shape, extraLines) {
     for (var f = BUBBLE_FS_MIN; f <= BUBBLE_FS_MAX + 1e-9; f += BUBBLE_FS_STEP) {
       for (var L = 1; L <= BUBBLE_MAX_LINES; L++) {
         var perLine = Math.ceil(n / L);
-        if (perLine < BUBBLE_MIN_PER_LINE && L > 1) continue;
+        var minPer = Math.max(BUBBLE_MIN_PER_LINE_FLOOR,
+          Math.min(BUBBLE_MIN_PER_LINE, Math.ceil(n / 2)));
+        if (perLine < minPer && L > 1) continue;
         var w = perLine * f;
         var h = (L + extra) * f * BUBBLE_LH;
         if (w > 2 * a) continue;
@@ -828,11 +891,11 @@ function bubbleFontSize_(text, box, shape) {
 
 /**
  * 箱に合わせて算出した文字サイズを CSS 値にする。
- * 文字サイズ調整（--fs）は縮める方向だけ効かせる。輪郭ぎりぎりまで文字を大きくしているので、
- * 「大きめ」で 1.15 倍すると文字が輪郭から出る（他の要素では従来どおり拡大が効く）。
+ * --fs は掛けない。文字サイズは箱から算出しており、その箱のほうを charaSlots_ が
+ * --fs で伸縮させている。ここでも掛けると二重適用になり輪郭から文字が出る。
  */
 function bubbleFontStyle_(size) {
-  return 'min(' + size + 'cqw, ' + size + 'cqw * var(--fs,1))';
+  return size + 'cqw';
 }
 
 /**
@@ -891,17 +954,18 @@ var CHARA_QUOTE_SHAPE = 'cloud';
  * キャッチを小さく1行置くだけでは「ラベル」に見えて「叫び」にならない。
  */
 var CHARA_MAIN_FIT_CQW = 90;      // 袋文字は nowrap なので字数×サイズをここに収める
-var CHARA_MAIN_CAP = 21;          // 商品名の上限（題字帯 23cqw に収める）
+var CHARA_MAIN_CAP = 28;          // 商品名の上限（帯が独立したので広く取れる）
 /* キャラ無しは題字が主役になるので上限を上げる。位置は動かさない（リングの上端が
    題字の実高から計算されるので、大きくすればリングが自動で下がる） */
 var CHARA_MAIN_CAP_NOFIG = 30;
-var CHARA_LEAD_FIT_CQW = 32;      // 前置き（上帯の幅 34cqw に収める）
+var CHARA_LEAD_FIT_CQW = 88;      // 前置き（上帯は全幅を使う）
 var CHARA_LEAD_CAP = 5.5;
-var CHARA_SHOUT_FIT_CQW = 34;     // 強調句（上帯の幅に収める）
+var CHARA_SHOUT_FIT_CQW = 90;     // 強調句（上帯は全幅を使う）
 var CHARA_SHOUT_CAP = 13;
-/* 強調句は2行まで折り返す。上帯は左右の角の吹き出しを避けるため 34cqw しかなく、
-   1行に押し込むと8字で 3.7cqw まで縮んで「叫び」にならない */
-var CHARA_SHOUT_MAX_LINES = 2;
+/* 強調句は1行で収める。word-break: auto-phrase は「甘くて美味しい」のような1文節を
+   折らないので、2行を前提にサイズを決めると1行のまま帯から溢れる（実機で左右の角の
+   吹き出しに被った）。折れる保証が無いものは1行で計算する */
+var CHARA_SHOUT_MAX_LINES = 1;
 /* キャッチからこの長さまでを「強調句」として切り出す。これを超える分は前置きに回す */
 var CHARA_SHOUT_MAX_LEN = 6;
 
@@ -910,11 +974,19 @@ var CHARA_SHOUT_MAX_LEN = 6;
    これを引かないと帯の幅を超え、上帯の題字が角の吹き出しに被る（実機で確認） */
 var OUTLINE_BLEED_CQW = 4;
 
-function charaFit_(text, cap, fit, outlined) {
+/**
+ * 見出しの1段のサイズ（cqw）。
+ * 文字サイズ調整（fontScale）はここで掛ける。CSS の var(--fs) で後掛けすると、
+ * JS が計算した幾何（題字の幅・帯の高さ・スロットの位置）と食い違い、
+ * 「大きめ」で題字が角の吹き出しに被る。キャラ型は座標を全部 JS で決めているので、
+ * 拡大縮小も JS 側で完結させる。幅の上限（fit）は拡大後も守る。
+ */
+function charaFit_(text, cap, fit, outlined, fontScale) {
   var n = Math.max(1, String(text == null ? '' : text).length);
   var room = outlined ? fit - OUTLINE_BLEED_CQW : fit;
+  var fs = Number(fontScale) > 0 ? Number(fontScale) : 1;
   // 切り上げると 字数×サイズ が上限を超えるので必ず切り捨てる
-  return Math.floor(Math.min(cap, Math.max(2, room) / n) * 10) / 10;
+  return Math.floor(Math.min(cap * fs, Math.max(2, room) / n) * 10) / 10;
 }
 
 /**
@@ -959,9 +1031,10 @@ function titleBottom_(size) {
 }
 
 /** 袋文字1段。-webkit-text-stroke は1本しか引けないので同じ文字を3枚重ねる（設計書 §4.3） */
+/* サイズに var(--fs) は掛けない。charaFit_ が JS 側で掛けている（幾何と揃えるため） */
 function outlinedHtml_(cls, text, size) {
   var e = escapeHtml(text);
-  return '<div class="' + cls + '" style="font-size:calc(' + size + 'cqw * var(--fs,1))">' +
+  return '<div class="' + cls + '" style="font-size:' + size + 'cqw">' +
     '<span class="o3">' + e + '</span><span class="o2">' + e + '</span>' +
     '<span class="o1">' + e + '</span></div>';
 }
@@ -969,18 +1042,37 @@ function outlinedHtml_(cls, text, size) {
 /* 吹き出しがこの件数以下なら、キャラを大きくして紙面を埋める。
    参考写真は8〜9件で埋まっているので、少件数では主役を大きくするしかない */
 var CHARA_FIG_FEW_COUNT = 4;
-var CHARA_FIG_FEW_SCALE = 1.16;
+var CHARA_FIG_FEW_SCALE = 1.08;
+
+/**
+ * キャラを置く枠。スロットの食い込み判定と描画で同じ値を使う。
+ *
+ * 文字サイズ調整（fontScale）ではキャラを逆向きに伸縮させる。吹き出しの列幅は
+ * キャラの食い込み制限で決まるので、キャラを縮めないと「大きめ」にしても
+ * 文字が大きくならない（実測で 4.3→4.4cqw しか動かなかった）。
+ * 「文字を大きく」＝文字に場所を譲る、という素直な対応にする。
+ */
+function charaFigRect_(variant, bubbleCount, fontScale, cols) {
+  var spec = CHARA_RING_SPEC[variant] || CHARA_RING_SPEC.c1;
+  var wide = Number(cols) > (spec.minCols || spec.cols.length);
+  var b = (wide && CHARA_FIG_BOX_WIDE[variant])
+    || CHARA_FIG_BOX[variant] || CHARA_FIG_BOX.c1;
+  var k = Number(bubbleCount) <= CHARA_FIG_FEW_COUNT ? CHARA_FIG_FEW_SCALE : 1;
+  var fs = Number(fontScale) > 0 ? Number(fontScale) : 1;
+  var inv = Math.min(1.18, Math.max(0.85, 1 / fs));
+  var w = Math.min(b.w * k * inv, PAPER_W - 4);
+  var h = Math.min(b.h * k * inv, PAPER_H - b.cy + b.h / 2 - 2);
+  return { cx: Math.max(2 + w / 2, b.cx), cy: b.cy, w: w, h: h };
+}
 
 /** キャラ画像。データURI以外は描かない（外部URL・javascript: の埋め込みを防ぐ） */
-function charaFigHtml_(f, variant, bubbleCount) {
+function charaFigHtml_(f, variant, bubbleCount, fontScale, cols) {
   var src = String(f.キャライラスト || '');
   if (src.indexOf('data:image/') !== 0) return '';
-  var b = CHARA_FIG_BOX[variant] || CHARA_FIG_BOX.c1;
-  var k = Number(bubbleCount) <= CHARA_FIG_FEW_COUNT ? CHARA_FIG_FEW_SCALE : 1;
-  var w = Math.min(b.w * k, PAPER_W - 4), h = Math.min(b.h * k, PAPER_H - b.cy + b.h / 2 - 2);
-  return '<div class="chara-mid" style="left:' + bubbleFmt_(Math.max(2, b.cx - w / 2)) + 'cqw;top:' +
-    bubbleFmt_(b.cy - h / 2) + 'cqw;width:' + bubbleFmt_(w) + 'cqw;height:' +
-    bubbleFmt_(h) + 'cqw"><img class="chara-fig" src="' + escapeHtml(src) + '" alt=""></div>';
+  var r = charaFigRect_(variant, bubbleCount, fontScale, cols);
+  return '<div class="chara-mid" style="left:' + bubbleFmt_(r.cx - r.w / 2) + 'cqw;top:' +
+    bubbleFmt_(r.cy - r.h / 2) + 'cqw;width:' + bubbleFmt_(r.w) + 'cqw;height:' +
+    bubbleFmt_(r.h) + 'cqw"><img class="chara-fig" src="' + escapeHtml(src) + '" alt=""></div>';
 }
 
 /**
@@ -1008,7 +1100,10 @@ function renderCharacter_(c) {
       return catchText.indexOf(bare) < 0 && bare.indexOf(catchText) < 0;
     });
   var words = Array.isArray(f.強調語) ? f.強調語 : [];
-  var fig = charaFigHtml_(f, v, list.length);
+  // 列数 → キャラの枠 → スロット の順に決める。キャラの幅が列の幅を決めるので、
+  // 列数を先に知っておく必要がある（c3 は列が増えるときキャラを右に寄せて細くする）
+  var colsNeeded = charaColsNeeded_(v, list.length, !!(stripQuotes_(f.生産者のひとこと) || shelfPriceHtml_(f.価格)));
+  var fig = charaFigHtml_(f, v, list.length, c.fontScale, colsNeeded);
 
   var q = stripQuotes_(f.生産者のひとこと);
   var who = f.生産者 ? escapeHtml(f.生産者) : '生産者';
@@ -1036,27 +1131,34 @@ function renderCharacter_(c) {
   var name = String(f.商品名 || '');
   var lead = '';
   if (cut.lead) {
-    lead += '<div class="lead" style="font-size:calc(' +
-      charaFit_(cut.lead, CHARA_LEAD_CAP, CHARA_LEAD_FIT_CQW) + 'cqw * var(--fs,1))">' +
+    lead += '<div class="lead" style="font-size:' +
+      charaFit_(cut.lead, CHARA_LEAD_CAP, CHARA_LEAD_FIT_CQW, false, c.fontScale) + 'cqw">' +
       nl2brHtml_(cut.lead) + '</div>';
   }
+  var shoutSize = 0;
   if (cut.shout) {
-    // 2行に折れる前提で、1行あたりの字数からサイズを決める
-    var sn = Math.max(1, cut.shout.length);
-    var sLines = sn > CHARA_SHOUT_MAX_LEN ? CHARA_SHOUT_MAX_LINES : 1;
-    var sPerLine = Math.ceil(sn / sLines);
-    lead += outlinedHtml_('shout', cut.shout,
-      Math.floor(Math.min(CHARA_SHOUT_CAP,
-        (CHARA_SHOUT_FIT_CQW - OUTLINE_BLEED_CQW) / sPerLine) * 10) / 10);
+    shoutSize = charaFit_(cut.shout, CHARA_SHOUT_CAP, CHARA_SHOUT_FIT_CQW, true, c.fontScale);
+    lead += outlinedHtml_('shout', cut.shout, shoutSize);
   }
+  /* 帯は上から順に高さが決まる: 上帯（前置き＋強調句）→ 題字帯 → リング。
+     固定位置にすると、字数で変わる各帯の高さと食い違って要素が被る */
+  var leadH = 0;
+  if (cut.lead) leadH += charaFit_(cut.lead, CHARA_LEAD_CAP, CHARA_LEAD_FIT_CQW, false, c.fontScale) * 1.15;
+  if (cut.shout) leadH += shoutSize * OUTLINE_LINE_H + OUTLINE_BLEED_V_CQW;
+  var titleTop = leadH > 0 ? CHARA_LEAD_TOP + leadH + 1 : CHARA_TITLE_TOP;
+  // 題字は全幅を使わない。左右の角に吹き出しを置くため（参考写真#3 と同じ構造）
   var titleSize = name
-    ? charaFit_(name, fig ? CHARA_MAIN_CAP : CHARA_MAIN_CAP_NOFIG, CHARA_MAIN_FIT_CQW, true)
+    ? charaFit_(name, fig ? CHARA_MAIN_CAP : CHARA_MAIN_CAP_NOFIG, CHARA_TITLE_W_MAX, true,
+      c.fontScale)
     : 0;
   var title = name ? outlinedHtml_('main', name, titleSize) : '';
+  var titleH = name ? titleSize * OUTLINE_LINE_H + OUTLINE_BLEED_V_CQW : 0;
   // 題字の真下からリングを始める。空白の帯を残さないため
-  var ringTop = name ? titleBottom_(titleSize) + 2 : CHARA_RING_TOP;
+  var ringTop = name ? titleTop + titleH + 2 : CHARA_RING_TOP;
 
-  var slots = charaSlots_(v, list.length, hasFoot, seed, ringTop);
+  // キャラがあるときだけ食い込みを制限する（無ければ吹き出しが中央まで使える）
+  var figRect = fig ? charaFigRect_(v, list.length, c.fontScale, colsNeeded) : null;
+  var slots = charaSlots_(v, list.length, hasFoot, seed, ringTop, figRect, c.fontScale);
   var bubbles = list.slice(0, slots.length).map(function (s, i) {
     return bubbleBoxHtml_(s, shape, seed, i, words, slots[i]);
   }).join('');
@@ -1072,7 +1174,8 @@ function renderCharacter_(c) {
     fig,
     '<div class="chara-ring">' + bubbles + '</div>',
     lead ? '<div class="chara-lead">' + lead + '</div>' : '',
-    title ? '<div class="chara-title">' + title + '</div>' : '',
+    title ? '<div class="chara-title" style="top:' + bubbleFmt_(titleTop) + 'cqw">' +
+      title + '</div>' : '',
     // 下段は「ひとこと｜切り口＋価格」の2列。1列に並べて折り返させると
     // 下段の高さが宣言（CHARA_FOOT_H）を超え、リングの計算とずれて最下段の
     // 吹き出しに重なる（実測で 26cqw の想定が 34.8cqw に膨らんだ）

@@ -615,6 +615,57 @@ test('splitCatch_: 文字を落とさない（前置き＋強調句で元の字�
   });
 });
 
+test('renderPop(character): 文字の大きさが吹き出しの字に効く', () => {
+  // 以前は文字側に min() で頭打ちを掛けていたため「大きめ」が完全に無効だった。
+  // 字は箱から算出するので、箱（と譲るキャラの幅）のほうを伸縮させる。
+  // 帯が行で埋まっているときは箱の高さが伸びず、幅ぶんしか効かないので
+  // 「1つも小さくならない・少なくとも1つは大きくなる」を不変条件にする
+  const sizes = (fsv) => [...chara({ fontScale: fsv })
+    .matchAll(/t-\w+" style="[^"]*font-size:([\d.]+)cqw/g)].map((m) => Number(m[1]));
+  const base = sizes(1), big = sizes(1.15), small = sizes(0.85);
+  assert.strictEqual(big.length, base.length);
+  base.forEach((v, i) => assert.ok(big[i] >= v, '#' + i + ': 大きめで字が小さくなった'));
+  assert.ok(big.some((v, i) => v > base[i]), '大きめでどの字も大きくならない');
+  base.forEach((v, i) => assert.ok(small[i] <= v, '#' + i + ': 小さめで字が大きくなった'));
+  assert.ok(small.some((v, i) => v < base[i]), '小さめでどの字も小さくならない');
+  // 二重適用していないこと（文字側に var(--fs) を残すと輪郭から出る）
+  assert.ok(!/t-\w+" style="[^"]*var\(--fs/.test(chara({ fontScale: 1.15 })),
+    '吹き出しの文字に --fs が二重に掛かっている');
+});
+
+test('renderPop(character): 同じ列の吹き出しは同じ幅（揺らぎで幅を変えない）', () => {
+  // 揺らぎを掛けた cx から個別に食い込みを詰めていたため、同じ列でも幅が変わり
+  // 文字サイズが 3.6cqw と 4.4cqw に散った
+  const boxes = [...chara().matchAll(/t-\w+" style="left:([\d.-]+)cqw;top:[\d.-]+cqw;width:([\d.]+)cqw/g)]
+    .map((m) => ({ l: Number(m[1]), w: Number(m[2]) }));
+  const byCol = new Map();
+  boxes.forEach((b) => {
+    const key = b.l < 50 ? 'L' : 'R';
+    if (!byCol.has(key)) byCol.set(key, []);
+    byCol.get(key).push(b.w);
+  });
+  byCol.forEach((ws, k) => {
+    assert.ok(Math.max(...ws) - Math.min(...ws) < 0.2, k + '列の幅が揺らぎで変わった: ' + ws.join(','));
+  });
+});
+
+test('renderPop(character): 吹き出しがキャラに深く食い込まない', () => {
+  ['c1', 'c2', 'c3'].forEach((v) => {
+    const html = chara({ variant: v });
+    const fm = /chara-mid" style="left:([\d.]+)cqw;top:([\d.]+)cqw;width:([\d.]+)cqw;height:([\d.]+)cqw/.exec(html);
+    assert.ok(fm, v + ': キャラ枠が出ていない');
+    const fx = [+fm[1], +fm[1] + +fm[3]], fy = [+fm[2], +fm[2] + +fm[4]];
+    [...html.matchAll(/class="b h\d t-\w+" style="left:([\d.-]+)cqw;top:([\d.-]+)cqw;width:([\d.]+)cqw;height:([\d.]+)cqw/g)]
+      .forEach((m, i) => {
+        const bx = [+m[1], +m[1] + +m[3]], by = [+m[2], +m[2] + +m[4]];
+        const ox = Math.min(bx[1], fx[1]) - Math.max(bx[0], fx[0]);
+        const oy = Math.min(by[1], fy[1]) - Math.max(by[0], fy[0]);
+        if (ox <= 0 || oy <= 0) return;   // 枠が交差していなければ食い込みではない
+        assert.ok(ox <= 7.5, v + ' #' + i + ': キャラに ' + ox.toFixed(1) + 'cqw 食い込む');
+      });
+  });
+});
+
 test('renderPop(character): 吹き出しは絶対配置で位置と寸法が入る', () => {
   const html = chara();
   const boxes = [...html.matchAll(/class="b h\d t-(\w+)" style="left:([\d.-]+)cqw;top:([\d.-]+)cqw;width:([\d.]+)cqw;height:([\d.]+)cqw/g)];
@@ -685,13 +736,16 @@ test('renderPop(character): 吹き出しの空要素は描かない', () => {
 test('renderPop(character): 長い文言は字が小さくなる（long クラスは廃止）', () => {
   // 以前は 13字以上に long クラスを付けて CSS で縮めていたが、
   // 文字サイズをスロットの寸法と字数から算出するようになったので不要になった
+  // 文字サイズは箱から算出した素の cqw で出る（--fs は箱側に掛かるので文字側では掛けない）
   const fs = (text) => {
-    const m = new RegExp('class="b h\\d t-\\w+" style="[^"]*font-size:min\\(([\\d.]+)cqw')
+    const m = new RegExp('class="b h\\d t-\\w+" style="[^"]*font-size:([\\d.]+)cqw')
       .exec(chara({}, { 吹き出し: [text] }));
     assert.ok(m, text + ' で文字サイズが出ていない');
     return Number(m[1]);
   };
   assert.ok(fs('あ'.repeat(16)) < fs('みずみずしい'), '長い文言が小さくなっていない');
+  // 短い文言が長い文言より小さくなる逆転がないこと（1行の最小字数の規則で起きていた）
+  assert.ok(fs('みずみずしい') > fs('あ'.repeat(12)), '6字が12字より小さい（逆転）');
   assert.ok(!/ long"/.test(chara()), 'long クラスが残っている');
 });
 
@@ -802,13 +856,14 @@ test('renderPop(character): 袋文字は字数に応じて縮む（nowrap の横
   // 字数×サイズは 90-4=86cqw に収める
   const size = (name, over) => {
     const html = chara(over || {}, { 商品名: name });
-    const m = /class="main" style="font-size:calc\(([\d.]+)cqw/.exec(html);
+    const m = /class="main" style="font-size:([\d.]+)cqw/.exec(html);
     assert.ok(m, name + ' で題字のサイズが出ていない');
     return Number(m[1]);
   };
-  assert.strictEqual(size('なし'), 21, '短い名前が上限まで大きくならない');
-  assert.strictEqual(size('幸水梨'), 21, '3文字も上限で頭打ち');
-  assert.ok(size('とうもろこし') < 21, '6文字は上限より小さくなる');
+  // 上限 28cqw（題字帯が独立したので広く取れる）。幅は 90-4=86cqw に収める
+  assert.strictEqual(size('なし'), 28, '短い名前が上限まで大きくならない');
+  assert.strictEqual(size('幸水梨'), 28, '3文字も上限で頭打ち');
+  assert.ok(size('とうもろこし') < 28, '6文字は上限より小さくなる');
   // どの字数でも 字数×サイズ がフチの逃げを引いた幅を超えない
   [1, 2, 3, 4, 5, 6, 8, 12, 20].forEach((n) => {
     assert.ok(size('あ'.repeat(n)) * n <= 86.1, n + '文字で 86cqw を超える');
@@ -816,9 +871,9 @@ test('renderPop(character): 袋文字は字数に応じて縮む（nowrap の横
 });
 
 test('renderPop(character): キャラ無しは題字を大きくする（題字が主役になる）', () => {
-  const withFig = /class="main" style="font-size:calc\(([\d.]+)cqw/.exec(chara({}, { 商品名: '梨' }))[1];
+  const withFig = /class="main" style="font-size:([\d.]+)cqw/.exec(chara({}, { 商品名: '梨' }))[1];
   const titleSize = (over) =>
-    Number(/class="main" style="font-size:calc\(([\d.]+)cqw/.exec(chara({}, over))[1]);
+    Number(/class="main" style="font-size:([\d.]+)cqw/.exec(chara({}, over))[1]);
   const noFig = titleSize({ 商品名: '梨', キャライラスト: '' });
   assert.ok(noFig > Number(withFig), 'キャラ無しで題字が大きくなっていない');
   // キャラ無しでもはみ出さない（フチの逃げ 4cqw を引いた 86cqw に収める）
@@ -837,11 +892,15 @@ test('renderPop(character): 吹き出し0件は nobubbles クラスで中央を�
 
 test('renderPop(character): キャラ無しの見出しはキャラ有りより必ず大きい', () => {
   // キャラが無い＝見出しが主役。短い名前でも上限が下回らないこと
+  // 袋文字のサイズは素の cqw で出る（--fs は charaFit_ が JS 側で掛けるため）
+  const titleSize = (over) =>
+    Number(/class="main" style="font-size:([\d.]+)cqw/.exec(chara({}, over))[1]);
   ['梨', 'なし', '幸水梨', 'とうもろこし', 'ホワイトアスパラ'].forEach((name) => {
-    const withFig = Number(chara({}, { 商品名: name }).match(/font-size:calc\(([\d.]+)cqw/)[1]);
-    const noFig = Number(chara({}, { 商品名: name, キャライラスト: '' }).match(/font-size:calc\(([\d.]+)cqw/)[1]);
+    const withFig = titleSize({ 商品名: name });
+    const noFig = titleSize({ 商品名: name, キャライラスト: '' });
     assert.ok(noFig >= withFig, name + ': キャラ無しの方が小さい (' + noFig + ' < ' + withFig + ')');
-    assert.ok(noFig * name.length <= 88.1, name + ': 88cqw を超える');
+    // 幅は 90-4=86cqw に収める（題字帯は全幅を使えるようになった）
+    assert.ok(noFig * name.length <= 86.1, name + ': 86cqw を超える');
   });
 });
 
