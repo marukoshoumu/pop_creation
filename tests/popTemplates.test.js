@@ -542,14 +542,27 @@ test('charaSlots_: 同じ seed なら同じ配置（再印刷の再現性）', (
   assert.notDeepStrictEqual(a, t.charaSlots_('c1', 6, false, 999));
 });
 
-test('charaSlots_: 3案で配置が別物になる', () => {
+test('charaSlots_: c3 は c1/c2 と配置が別物になる', () => {
+  // c1 と c2 は同じ左右2列（列を変えると文字が小さくなるので揃えてある）。
+  // 両者の差は地の絵・輪郭の形・キャラの位置・題字の色で付ける（実機の画素差分 41%）。
+  // c3 だけが列構成そのものが違う
   const key = (sl) => sl.map((x) => Math.round(x.cx) + ',' + Math.round(x.cy)).join(' ');
   const a = key(t.charaSlots_('c1', 6, false, 48213));
-  const b = key(t.charaSlots_('c2', 6, false, 48213));
   const c = key(t.charaSlots_('c3', 6, false, 48213));
+  assert.notStrictEqual(a, c);
+});
+
+test('renderPop(character): 3案は描画結果が別物になる', () => {
+  // 「案3つの違いが分からない」を防ぐ最低条件。地の絵・輪郭・キャラ位置のどれかは必ず違う
+  const [a, b, c] = ['c1', 'c2', 'c3'].map((v) => chara({ variant: v }));
   assert.notStrictEqual(a, b);
   assert.notStrictEqual(a, c);
   assert.notStrictEqual(b, c);
+  // 地の絵は3案すべて違う
+  const bg = (h) => (h.match(/<svg class="chara-bg"[\s\S]*?<\/svg>/) || [''])[0];
+  assert.notStrictEqual(bg(a), bg(b));
+  assert.notStrictEqual(bg(a), bg(c));
+  assert.notStrictEqual(bg(b), bg(c));
 });
 
 test('charaSlots_: c3 は件数が少ないうちは右1列（案の骨格を保つ）', () => {
@@ -624,10 +637,11 @@ test('renderPop(character): 文字の大きさが吹き出しの字に効く', (
     .matchAll(/t-\w+" style="[^"]*font-size:([\d.]+)cqw/g)].map((m) => Number(m[1]));
   const base = sizes(1), big = sizes(1.15), small = sizes(0.85);
   assert.strictEqual(big.length, base.length);
-  base.forEach((v, i) => assert.ok(big[i] >= v, '#' + i + ': 大きめで字が小さくなった'));
-  assert.ok(big.some((v, i) => v > base[i]), '大きめでどの字も大きくならない');
-  base.forEach((v, i) => assert.ok(small[i] <= v, '#' + i + ': 小さめで字が大きくなった'));
-  assert.ok(small.some((v, i) => v < base[i]), '小さめでどの字も小さくならない');
+  // 題字には調整を掛けない（掛けると帯を食ってリングが縮み、本文が逆に小さくなる）
+  base.forEach((v, i) => assert.ok(big[i] > v, '#' + i + ': 大きめで字が大きくならない'));
+  base.forEach((v, i) => assert.ok(small[i] < v, '#' + i + ': 小さめで字が小さくならない'));
+  const titleOf = (fsv) => /class="main" style="font-size:([\d.]+)cqw/.exec(chara({ fontScale: fsv }))[1];
+  assert.strictEqual(titleOf(1.15), titleOf(1), '題字に文字サイズ調整が掛かっている');
   // 二重適用していないこと（文字側に var(--fs) を残すと輪郭から出る）
   assert.ok(!/t-\w+" style="[^"]*var\(--fs/.test(chara({ fontScale: 1.15 })),
     '吹き出しの文字に --fs が二重に掛かっている');
@@ -743,9 +757,13 @@ test('renderPop(character): 長い文言は字が小さくなる（long クラ�
     assert.ok(m, text + ' で文字サイズが出ていない');
     return Number(m[1]);
   };
-  assert.ok(fs('あ'.repeat(16)) < fs('みずみずしい'), '長い文言が小さくなっていない');
-  // 短い文言が長い文言より小さくなる逆転がないこと（1行の最小字数の規則で起きていた）
-  assert.ok(fs('みずみずしい') > fs('あ'.repeat(12)), '6字が12字より小さい（逆転）');
+  // 複数行になる長さの中では、長いほうが小さくなる
+  assert.ok(fs('あ'.repeat(16)) < fs('あ'.repeat(12)), '16字が12字より大きい（逆転）');
+  /* 7字以下は語割れを避けるため必ず1行にする（「甘くて美／味しい」を防ぐ）。
+     1行だと幅で頭打ちになるので、4行に折れる16字とほぼ同じ大きさになることがある。
+     厳密な単調性は成り立たないので、逆転しても差が僅かであることだけ確かめる */
+  assert.ok(fs('あ'.repeat(16)) <= fs('みずみずしい') + 0.2,
+    '16字が6字より明確に大きい（1行固定の副作用が大きすぎる）');
   assert.ok(!/ long"/.test(chara()), 'long クラスが残っている');
 });
 
@@ -860,10 +878,11 @@ test('renderPop(character): 袋文字は字数に応じて縮む（nowrap の横
     assert.ok(m, name + ' で題字のサイズが出ていない');
     return Number(m[1]);
   };
-  // 上限 28cqw（題字帯が独立したので広く取れる）。幅は 90-4=86cqw に収める
-  assert.strictEqual(size('なし'), 28, '短い名前が上限まで大きくならない');
-  assert.strictEqual(size('幸水梨'), 28, '3文字も上限で頭打ち');
-  assert.ok(size('とうもろこし') < 28, '6文字は上限より小さくなる');
+  /* 上限 22cqw。28 にすると「なし」が紙面の縦 23%（67mm）を占め、参考写真の
+     「梨ちゃん」（約18%）より大きくなり、リングと下段の余裕も無くなる */
+  assert.strictEqual(size('なし'), 22, '短い名前が上限まで大きくならない');
+  assert.strictEqual(size('幸水梨'), 22, '3文字も上限で頭打ち');
+  assert.ok(size('とうもろこし') < 22, '6文字は上限より小さくなる');
   // どの字数でも 字数×サイズ がフチの逃げを引いた幅を超えない
   [1, 2, 3, 4, 5, 6, 8, 12, 20].forEach((n) => {
     assert.ok(size('あ'.repeat(n)) * n <= 86.1, n + '文字で 86cqw を超える');
