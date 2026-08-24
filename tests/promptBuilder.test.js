@@ -172,6 +172,18 @@ test('buildCharacterPrompt: 商品名・画風・文字禁止・輪郭線が入�
   assert.ok(/影・グラデーション/.test(s), '背景に影やグラデーションを描かせない指示がない');
 });
 
+test('buildCatchesPrompt: キャラ型では強調句の前に空白を入れさせる', () => {
+  // 描画側は空白を境に「小さい前置き＋極大の一句」の2段に組む。区切りが無いと
+  // 全体が一つの大きな袋文字になり階層が作れない（語の途中で機械的に割るのは危険）
+  const s = p.buildCatchesPrompt({ 商品名: '梨' }, 'character');
+  assert.ok(/半角空白/.test(s), '空白で区切らせる指示がない');
+  assert.ok(/末尾に置き/.test(s), '強調句を末尾に置く指示がない');
+  assert.ok(/言葉そのものは変えないで/.test(s), '語を変えさせない歯止めがない');
+  // 商品型・説明型には出さない（2段組みはキャラ型だけの構造）
+  assert.ok(!/半角空白/.test(p.buildCatchesPrompt({}, 'product')));
+  assert.ok(!/半角空白/.test(p.buildCatchesPrompt({}, 'explain')));
+});
+
 test('buildCharacterPrompt: 商品と融合した姿を最優先で指示する', () => {
   // 「擬人化」だけでは人型のキャラが出て商品に見えない
   // （2026-08-23 の実機で「なし」が緑髪の女の子になり、梨に見えなかった）

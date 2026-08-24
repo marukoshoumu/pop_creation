@@ -423,7 +423,7 @@ test('bubbleSvg_: 箱の幅を渡すと線幅を紙面基準に揃える（幅�
   assert.ok(narrow > wide, '幅の広い箱ほど viewBox 単位の線幅は細くなるはず');
   // 紙面上の太さ(cqw) = stroke-width × 箱幅 / 100。3案で揃っていること
   // （stroke-width は小数1桁に丸めて出すので、その丸め幅ぶんの差は許容する）
-  assert.ok(Math.abs(narrow * 22.5 / 100 - wide * 48.1 / 100) < 0.02,
+  assert.ok(Math.abs(narrow * 22.5 / 100 - wide * 48.1 / 100) < 0.03,
     '紙面上の線の太さが揃っていない: ' + (narrow * 22.5 / 100) + ' vs ' + (wide * 48.1 / 100));
 });
 

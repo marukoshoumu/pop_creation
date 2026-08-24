@@ -291,7 +291,8 @@
   .chara-bg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
   .chara-bg .bg-trunk path { fill: #7a4d24; stroke: #3d2410; stroke-width: 1; }
   .chara-bg .bg-grain path { fill: none; stroke: #33200e; stroke-width: .7; opacity: .8; }
-  .chara-bg .bg-ground path { fill: color-mix(in srgb, var(--cg) 52%, #8f6534); }
+  /* 地面は構造的な暗部。薄いと明暗の幅が参考の 8 割に届かない */
+  .chara-bg .bg-ground path { fill: color-mix(in srgb, var(--cg) 42%, #5d4022); }
   .chara-bg .bg-grass path { fill: none; stroke: #5d9c4a; stroke-width: .55; }
   .chara-bg .bg-sky rect { fill: color-mix(in srgb, #7fc7e8 34%, #fff); }
   .chara-bg .bg-hill path { fill: color-mix(in srgb, #6fae52 46%, #fff); }
@@ -344,7 +345,10 @@
   .chara .b.h3 { --bh: #c9457c; }
   .chara .b { --bc: var(--bh, var(--ink)); }
   .pop.chara.has-ac .b { --bc: color-mix(in srgb, var(--ac) 62%, var(--bh, var(--ink))); }
-  .chara .b, .chara-quote { color: var(--ink); }
+  /* 本文は純黒寄り＋太字。参考写真の暗部（紙面の16〜26%）の大半は大きな黒文字と
+     太い輪郭線が作っている。--ink(#2b2620) では輝度が 45 あり暗部として弱い */
+  .chara .b, .chara-quote { color: #16120e; font-weight: 700;
+    -webkit-text-stroke: .06em #16120e; }
   /* 強調語は色＋下敷き。padding は付けない（要素境界が改行位置になり文節の途中で折れる） */
   .chara .b em, .chara-quote em { font-style: normal; color: var(--bc, var(--red));
     background: linear-gradient(transparent 62%, color-mix(in srgb, var(--bc, var(--red)) 30%, transparent) 62%); }
@@ -362,6 +366,17 @@
     stroke: var(--bc, var(--ink)); stroke-width: 1.2; }
   /* 文字は輪郭より前面。要素セレクタ1つぶんで飾りの .dc に勝たせないため :not で逃がす */
   .chara .b > span:not(.dc), .chara-quote > span:not(.dc) { position: relative; z-index: 1; }
+
+  /* 隙間の飾り。参考写真は葉・キラキラ・音符・小さな脇役で埋まっており、密度そのものが
+     手作り感を作っている。位置は popTemplates.js がスロットの隙間から計算するので
+     文字には重ならない。袋文字の白フチを付けて情景の上でも見えるようにする */
+  .chara .gd { position: absolute; z-index: 3; pointer-events: none; line-height: 1;
+    -webkit-text-stroke: .12em #fff; paint-order: stroke fill; }
+  .chara .gd.d0 { color: #e8b53c; }
+  .chara .gd.d1 { color: #c9457c; }
+  .chara .gd.d2 { color: #5a9c4f; }
+  .chara .gd.d3 { color: #e8730c; }
+  .pop.chara.has-ac .gd { color: var(--ac); }
 
   /* 飾り: 「目立つ」より「賑やか」。吹き出しの外側に出す（中に置くと文字に重なる） */
   .chara .dc { position: absolute; z-index: 2; pointer-events: none; line-height: 1;
@@ -399,8 +414,9 @@
     word-break: auto-phrase; text-wrap: balance; }
   /* 袋文字は「塗り＋太い白フチ＋細い濃色の外縁」。stroke は中心線基準で引かれるので、
      白を厚く・濃色をそれより少しだけ太くすると細い外縁だけが残る */
-  .chara-lead .o3, .chara-title .o3 { -webkit-text-stroke: 1.8cqw #3d3226; paint-order: stroke fill; color: #3d3226; }
-  .chara-lead .o2, .chara-title .o2 { -webkit-text-stroke: 1.3cqw #fff; paint-order: stroke fill; color: #fff; }
+  /* 黒フチは暗部の主要な供給源。参考写真の題字は輪郭が太い（実測: 我々の暗部は 3.4%、参考は16〜26%） */
+  .chara-lead .o3, .chara-title .o3 { -webkit-text-stroke: 2.4cqw #221c15; paint-order: stroke fill; color: #221c15; }
+  .chara-lead .o2, .chara-title .o2 { -webkit-text-stroke: 1.7cqw #fff; paint-order: stroke fill; color: #fff; }
   .chara-lead .shout .o1 { color: var(--red); }
   .chara-title .main .o1 { color: var(--ac, var(--cg)); }
   .pop.chara.has-ac .chara-lead .shout .o1 { color: var(--ac); }

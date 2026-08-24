@@ -76,8 +76,11 @@ function bubblePath_(shape, seed, vh) {
 
 /* 輪郭線の目標の太さ（紙幅比 = cqw）。viewBox 単位ではなく紙面上の見た目で揃える。
    0.34 では A4 で 0.78mm しかなく、参考写真のマーカー線（1.5〜2mm 相当）に対して細い。
-   細い線は暗部を作らないので紙面が淡く見える（実測: 濃い色の面積が参考の 1/3 だった） */
-var BUBBLE_STROKE_CQW = 0.72;
+   細い線は暗部を作らないので紙面が淡く見える。
+   参考写真の締まりは「暗い画素の面積」が作っており（参考 16〜26% / 我々 1.9〜2.5%）、
+   その大半は太い輪郭線と大きな黒文字＝インクそのもの。木の幹のような構造的な暗部を
+   持たない案（c1/c2）では、線を太くするのが唯一の手段になる */
+var BUBBLE_STROKE_CQW = 1.0;
 /* ギザギザは同じ太さだと弱く見えるので少しだけ太くする（旧 .pop.chara.c2 の 1.5 相当） */
 var BUBBLE_STROKE_ROUGH = 1.25;
 
@@ -541,8 +544,9 @@ function clampSlotX_(cx, w) {
 }
 
 /* 吹き出しがキャラの枠に食い込んでよい深さ。参考写真も吹き出しがキャラの輪郭に
-   少し重なっているが、深く入ると顔や手を覆って絵が読めない
-   （実測で 24cqw 食い込み、キャラの腕が隠れた） */
+   重なっているが、深く入ると顔を覆って絵が読めない（実測で 24cqw 食い込み、腕が隠れた）。
+   「顔の高さだけ浅く、胴体側は深く許す」案を試したが、8件では必ずどの列も顔の高さに
+   行が掛かるため一度も発動せず、暗部（3.4%）も動かなかった。複雑さに見合わないので一定値 */
 var SLOT_FIG_BITE_CQW = 7;
 
 /**
@@ -669,6 +673,48 @@ function charaSlots_(variant, count, hasFoot, seed, ringTop, figBox, fontScale) 
       }
     }
   }
+  return out;
+}
+
+/* 隙間に散らす飾り。参考写真は葉・キラキラ・音符・小さな脇役で埋まっており、
+   密度そのものが手作り感を作っている。副次イラストの AI 生成は行わない方針なので、
+   自作の記号で代替する。位置はスロットの隙間から計算するので文字には重ならない */
+var GAP_DECOR_GLYPHS = ['✦', '♥', '♪', '✧', '✿'];
+var GAP_DECOR_MIN_CQW = 6;      // これ未満の隙間には置かない
+var GAP_DECOR_SIZE_MIN = 3.4;
+var GAP_DECOR_SIZE_MAX = 6.2;
+
+/**
+ * スロットの縦の隙間に飾りを置く。スロットは列ごとに並んでいるので、
+ * 隣り合う行の間が安全な置き場になる（文字の実位置を知らなくても重ならない）。
+ */
+function gapDecorHtml_(slots, seed) {
+  if (!slots || slots.length < 2) return '';
+  var rnd = bubbleRand_((Math.abs(Math.floor(Number(seed))) || 1) + 31337);
+  // 列ごとにまとめる（cx が近いものを同じ列とみなす）
+  var cols = {};
+  slots.forEach(function (sl) {
+    var key = Math.round(sl.cx / 12);
+    if (!cols[key]) cols[key] = [];
+    cols[key].push(sl);
+  });
+  var out = '';
+  Object.keys(cols).forEach(function (k) {
+    var list = cols[k].slice().sort(function (a, b) { return a.cy - b.cy; });
+    for (var i = 0; i < list.length - 1; i++) {
+      var a = list[i], b = list[i + 1];
+      var gap = (b.cy - b.h / 2) - (a.cy + a.h / 2);
+      if (gap < GAP_DECOR_MIN_CQW) continue;
+      var g = GAP_DECOR_GLYPHS[Math.floor(rnd() * GAP_DECOR_GLYPHS.length) % GAP_DECOR_GLYPHS.length];
+      var size = GAP_DECOR_SIZE_MIN + rnd() * (GAP_DECOR_SIZE_MAX - GAP_DECOR_SIZE_MIN);
+      var cy = (a.cy + a.h / 2 + b.cy - b.h / 2) / 2;
+      var cx = a.cx + (rnd() - 0.5) * a.w * 0.5;
+      out += '<span class="gd d' + (i % 4) + '" style="left:' + bubbleFmt_(cx) +
+        'cqw;top:' + bubbleFmt_(cy) + 'cqw;font-size:' + bubbleFmt_(size) +
+        'cqw;transform:translate(-50%,-50%) rotate(' + bubbleFmt_(rnd() * 50 - 25) +
+        'deg)">' + g + '</span>';
+    }
+  });
   return out;
 }
 
@@ -1229,7 +1275,7 @@ function renderCharacter_(c) {
     charaGroundSvg_(v, seed, !!charaSceneHtml_(f)),
     stamp,
     fig,
-    '<div class="chara-ring">' + bubbles + '</div>',
+    '<div class="chara-ring">' + bubbles + gapDecorHtml_(slots, seed) + '</div>',
     lead ? '<div class="chara-lead">' + lead + '</div>' : '',
     title ? '<div class="chara-title" style="top:' + bubbleFmt_(titleTop) + 'cqw">' +
       title + '</div>' : '',
