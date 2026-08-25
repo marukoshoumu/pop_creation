@@ -425,7 +425,20 @@ var CHARA_LEAD_TOP = 2.5;
 var CHARA_TITLE_TOP = 27;
 var CHARA_RING_TOP = 50;
 var CHARA_RING_BOTTOM = 138;
-var CHARA_FOOT_H = 26;
+/* 下段(ひとこと/価格)が無いとき、切り口は .cstamp として紙面左下角に固定位置
+   (bottom:4cqw; left:5cqw) で描く。リングは「下段が無い＝空いた高さを使ってよい」
+   前提で帯を紙面下端(band[1])まで広げるが、その帯が cstamp の場所まで届くと
+   左列の最終行が印に重なる(2026-08-25 実機で確認: 「ジューシー」がバッジと重なった)。
+   cstamp の実測高さ(4+font7.36+padding2.8+border1.6≈15.7cqw)に余白を足して確保する */
+var CHARA_STAMP_RESERVE_CQW = 12;
+/* 下段(ひとこと/価格)の高さ。26→28(2026-08-25)。
+   生産者のひとこと(実運用12〜18字)が cloud 型の楕円フィットで 3.3cqw 止まりで
+   「パディングで窮屈」と評価されたため、CHARA_QUOTE_H_CQW と揃えて広げた
+   (3.3→3.4cqw)。32 まで上げると実運用の8件でリングの行が 9.5cqw まで潰れ、
+   長文が輪郭から溢れる下限(10cqw、charaSlots_ のテストで検出)を割ったため、
+   潰れない範囲の最大値に留めている。これ以上ひとことを大きくするには
+   8件レイアウトの読みやすさとのトレードオフになる */
+var CHARA_FOOT_H = 28;
 /* 題字の幅の上限。左右の角に吹き出しを置くので全幅は使えない
    （参考写真#3 も題字の両脇に吹き出しがある） */
 var CHARA_TITLE_W_MAX = 90;
@@ -500,15 +513,18 @@ var CHARA_FIG_BOX_WIDE = {
 /**
  * リングに必要な列数。キャラの枠を決める前に知る必要があるので、
  * charaSlots_ と同じ規則を独立して計算する（figBox に依存しない部分だけ）。
+ * willStamp: 下段が無く、切り口の印を紙面左下角の .cstamp として描く場合に true。
+ * charaSlots_ 側と同じ帯の下端を使わないと列数の見積もりがずれる。
  */
-function charaColsNeeded_(variant, count, hasFoot) {
+function charaColsNeeded_(variant, count, hasFoot, willStamp) {
   var spec = CHARA_RING_SPEC[variant] || CHARA_RING_SPEC.c1;
   var rest = Math.max(0, Math.floor(Number(count)) || 0);
   if (rest <= 0) return spec.minCols || spec.cols.length;
   var top = spec.band[0];
+  var stampCut = willStamp ? CHARA_STAMP_RESERVE_CQW : 0;
   var bottom = spec.bandH
-    ? Math.min(top + spec.bandH, spec.band[1] - (hasFoot === false ? 0 : CHARA_FOOT_H))
-    : (hasFoot === false ? spec.band[1] : spec.band[1] - CHARA_FOOT_H);
+    ? Math.min(top + spec.bandH, spec.band[1] - (hasFoot === false ? stampCut : CHARA_FOOT_H))
+    : (hasFoot === false ? spec.band[1] - stampCut : spec.band[1] - CHARA_FOOT_H);
   var minCols = spec.minCols || spec.cols.length;
   for (var k = minCols; k <= spec.cols.length; k++) {
     if (Math.min(spec.rowH, (bottom - top) / Math.ceil(rest / k) - 1.5) >= MIN_ROW_H) return k;
@@ -579,7 +595,7 @@ function fitSlotToFig_(cx, w, fig, yTop, yBottom) {
  * 先頭2件は上帯の角（参考写真の構造）、残りをリングの列に等間隔で配る。
  * 傾きと位置の揺らぎは seed 固定なので、再印刷しても同じ紙面になる。
  */
-function charaSlots_(variant, count, hasFoot, seed, ringTop, figBox, fontScale) {
+function charaSlots_(variant, count, hasFoot, seed, ringTop, figBox, fontScale, willStamp) {
   var spec = CHARA_RING_SPEC[variant] || CHARA_RING_SPEC.c1;
   var n = Math.max(0, Math.floor(Number(count)) || 0);
   var rnd = bubbleRand_(Math.abs(Math.floor(Number(seed))) || 1);
@@ -596,9 +612,11 @@ function charaSlots_(variant, count, hasFoot, seed, ringTop, figBox, fontScale) 
     var top = Number(ringTop) > 0 ? Number(ringTop) : spec.band[0];
     /* bandH を持つ案（c2）はリングを上部の帯に閉じ込め、下半分をキャラに明け渡す。
        top より後で計算する（var の巻き上げで undefined を掛けると NaN になる） */
+    // willStamp: 下段が無いとき紙面左下角に描く .cstamp と最終行が重ならない余白
+    var stampCut = willStamp ? CHARA_STAMP_RESERVE_CQW : 0;
     var bottom = spec.bandH
-      ? Math.min(top + spec.bandH, spec.band[1] - (hasFoot === false ? 0 : CHARA_FOOT_H))
-      : (hasFoot === false ? spec.band[1] : spec.band[1] - CHARA_FOOT_H);
+      ? Math.min(top + spec.bandH, spec.band[1] - (hasFoot === false ? stampCut : CHARA_FOOT_H))
+      : (hasFoot === false ? spec.band[1] - stampCut : spec.band[1] - CHARA_FOOT_H);
     /* 列数は件数から決める。1列に詰めると行の高さが潰れて文字が入らなくなる
        （c3 の8件で行が 7.2cqw になり、17字が輪郭から溢れた）。
        行が MIN_ROW_H を保てる最小の列数を使う。仕様の列は優先順に並べてあり、
@@ -1035,7 +1053,9 @@ function bubbleDecorHtml_(seed, i) {
    輪郭は variant によらず cloud を使う。ひとことは20字を超える長文になり、
    内側に食い込む rough では 30cqw の高さを取っても最小サイズすら入らない */
 var CHARA_QUOTE_W_CQW = 40;
-var CHARA_QUOTE_H_CQW = 24;
+/* CHARA_FOOT_H(下段の外枠) - 2(下端マージン) と揃える。ずれると chara-foot の
+   高さと chara-quote の高さが食い違い、雲形の輪郭が縦につぶれて見える */
+var CHARA_QUOTE_H_CQW = 26;
 var CHARA_QUOTE_SHAPE = 'cloud';
 
 /* ===== 見出しの合成 =====
@@ -1199,9 +1219,16 @@ function renderCharacter_(c) {
       return catchText.indexOf(bare) < 0 && bare.indexOf(catchText) < 0;
     });
   var words = Array.isArray(f.強調語) ? f.強調語 : [];
+  // 下段（ひとこと/価格）が出るかどうかは、キャッチの分割やキャラの枠より前に決まる。
+  // ここで先に確定させ、列数・スロットの両方に同じ値を渡す（食い違うと計算がずれる）
+  var hasFoot = !!(stripQuotes_(f.生産者のひとこと) || shelfPriceHtml_(f.価格));
+  var badgeText = (c.catchAngle && adjustOf_(c).badge !== false) ? escapeHtml(c.catchAngle) : '';
+  // 下段が無いとき、切り口は紙面左下角の .cstamp（固定位置）として描く。
+  // リングの最終行がそこに重ならないよう、列数・スロットの計算に伝える
+  var willStamp = !hasFoot && !!badgeText;
   // 列数 → キャラの枠 → スロット の順に決める。キャラの幅が列の幅を決めるので、
   // 列数を先に知っておく必要がある（c3 は列が増えるときキャラを右に寄せて細くする）
-  var colsNeeded = charaColsNeeded_(v, list.length, !!(stripQuotes_(f.生産者のひとこと) || shelfPriceHtml_(f.価格)));
+  var colsNeeded = charaColsNeeded_(v, list.length, hasFoot, willStamp);
   var fig = charaFigHtml_(f, v, list.length, c.fontScale, colsNeeded);
 
   var q = stripQuotes_(f.生産者のひとこと);
@@ -1216,11 +1243,6 @@ function renderCharacter_(c) {
       '」<i>— ' + who + 'より</i></span></div>'
     : '';
   var price = shelfPriceHtml_(f.価格);
-  var badgeText = (c.catchAngle && adjustOf_(c).badge !== false) ? escapeHtml(c.catchAngle) : '';
-  // 価格もひとことも無いときは下段そのものを出さない。バッジだけが左下に取り残されて
-  // 紙面の下 1/4 が空くため（価格は任意・ひとことも任意なので実運用では珍しくない）。
-  // 空いた高さはリングに回し、バッジは角の印にする
-  var hasFoot = !!(quote || price);
   var badge = hasFoot && badgeText ? '<span class="cbadge">' + badgeText + '</span>' : '';
   var stamp = !hasFoot && badgeText ? '<span class="cstamp">' + badgeText + '</span>' : '';
 
@@ -1241,10 +1263,16 @@ function renderCharacter_(c) {
     lead += outlinedHtml_('shout', cut.shout, shoutSize);
   }
   /* 帯は上から順に高さが決まる: 上帯（前置き＋強調句）→ 題字帯 → リング。
-     固定位置にすると、字数で変わる各帯の高さと食い違って要素が被る */
+     固定位置にすると、字数で変わる各帯の高さと食い違って要素が被る。
+     前置きが無い案（短いキャッチで splitCatch_ が割らなかった場合）でも
+     前置き1行ぶんの高さは必ず確保する。3案は互いを見ずに独立描画するため、
+     前置きの有無で題字位置がずれると3案を並べたとき「なし」の高さが
+     不揃いに見える（2026-08-24 実機で確認：ジューシーのみの案だけ題字が上に寄った） */
   var leadH = 0;
-  if (cut.lead) leadH += charaFit_(cut.lead, CHARA_LEAD_CAP, CHARA_LEAD_FIT_CQW) * 1.15;
-  if (cut.shout) leadH += shoutSize * OUTLINE_LINE_H + OUTLINE_BLEED_V_CQW;
+  if (cut.shout) {
+    leadH += charaFit_(cut.lead || '　', CHARA_LEAD_CAP, CHARA_LEAD_FIT_CQW) * 1.15;
+    leadH += shoutSize * OUTLINE_LINE_H + OUTLINE_BLEED_V_CQW;
+  }
   var titleTop = leadH > 0 ? CHARA_LEAD_TOP + leadH + 1 : CHARA_TITLE_TOP;
   // 題字は全幅を使わない。左右の角に吹き出しを置くため（参考写真#3 と同じ構造）
   /* 題字と強調句には文字サイズ調整を掛けない。題字が伸びると帯を食ってリングが縮み、
@@ -1261,7 +1289,7 @@ function renderCharacter_(c) {
 
   // キャラがあるときだけ食い込みを制限する（無ければ吹き出しが中央まで使える）
   var figRect = fig ? charaFigRect_(v, list.length, c.fontScale, colsNeeded) : null;
-  var slots = charaSlots_(v, list.length, hasFoot, seed, ringTop, figRect, c.fontScale);
+  var slots = charaSlots_(v, list.length, hasFoot, seed, ringTop, figRect, c.fontScale, willStamp);
   var bubbles = list.slice(0, slots.length).map(function (s, i) {
     return bubbleBoxHtml_(s, shape, seed, i, words, slots[i]);
   }).join('');

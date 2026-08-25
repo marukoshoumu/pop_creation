@@ -288,7 +288,9 @@
      案ごとの地の差（c3の幹・c1の葉・c2の空と丘）が消えて3案が同じに見える
      （実測で c1↔c2 の視覚差分が 84.6%→26.5% に落ちた）。
      情景があるときは全面の塗りを出さず、枠と縁だけを重ねる（popTemplates.js 側で制御） */
-  .chara-bg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+  /* z-index: 2。情景タブ用の色トーンの::before(z-index:1)より上に置き、
+     地の絵の自作カラー（--cgそのもの）が二重に色トーンをかぶらないようにする */
+  .chara-bg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; }
   .chara-bg .bg-trunk path { fill: #7a4d24; stroke: #3d2410; stroke-width: 1; }
   .chara-bg .bg-grain path { fill: none; stroke: #33200e; stroke-width: .7; opacity: .8; }
   /* 地面は構造的な暗部。薄いと明暗の幅が参考の 8 割に届かない */
@@ -314,6 +316,18 @@
      ここは生成側の課題であってフィルタで作れるものではない */
   .chara-scene { position: absolute; inset: 0; width: 100%; height: 100%;
     object-fit: cover; z-index: 0; filter: saturate(1.08) contrast(1.06) brightness(.98); }
+
+  /* 3案は同じ1枚の情景AI画像を使い回すため、そのままだと絵面が同一に見える
+     （2026-08-24 実機で指摘）。色相回転(±14〜18deg)とトリミング位置だけを試したが、
+     自然風景は左右反転・色相の微回転では違いがほぼ視認できなかった（実機で再確認）。
+     地の絵の --cg（案ごとの地色）を写真に乗せて色調そのものを変える方式に変更。
+     mix-blend-mode: color は輝度(明暗)を保ったまま色相・彩度だけを --cg に寄せるので、
+     写真の濃淡構造（＝較正済みの色面積%）は保ったまま、案ごとに違う色味に見せられる。
+     c1 はこの上乗せをせず、較正済みの見え方をそのまま残す */
+  .pop.chara.c2::before, .pop.chara.c3::before { content: ''; position: absolute; inset: 0;
+    z-index: 1; pointer-events: none; background: var(--cg); mix-blend-mode: color; opacity: .3; }
+  .pop.chara.c2 .chara-scene { transform: scaleX(-1); object-position: 55% 42%; }
+  .pop.chara.c3 .chara-scene { transform: scale(1.07); object-position: 42% 58%; }
 
   /* --- キャラ --- */
   /* 位置と寸法は popTemplates.js の CHARA_FIG_BOX が inline style で渡す */
@@ -426,7 +440,7 @@
      リングの計算（下段のぶん詰める）とずれて最下段の吹き出しに重なる。
      nowrap にして「ひとこと｜切り口＋価格」の2列に収める */
   .chara-foot { position: absolute; z-index: 6; left: 3cqw; right: 3cqw; bottom: 2cqw;
-    height: 24cqw; display: flex; flex-wrap: nowrap; align-items: center;
+    height: 26cqw; display: flex; flex-wrap: nowrap; align-items: center;
     justify-content: space-between; gap: 2cqw; }
   /* 右列は切り口の印と価格を縦に積む。横に並べると幅が足りず折り返す */
   .chara-foot-r { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column;
@@ -434,7 +448,7 @@
   /* 幅も高さも固定する。伸び縮みさせると輪郭 SVG の viewBox と実際の箱の比がずれ、
      雲形のスカラップが潰れたり文字が輪郭の外へ出たりする。
      寸法は popTemplates.js の CHARA_QUOTE_W_CQW / CHARA_QUOTE_H_CQW と対 */
-  .chara-quote { position: relative; flex: 0 0 40cqw; height: 24cqw;
+  .chara-quote { position: relative; flex: 0 0 40cqw; height: 26cqw;
     display: flex; align-items: center; justify-content: center; text-align: center;
     font-weight: 700; line-height: 1.28; word-break: auto-phrase;
     transform: rotate(-.6deg); --bc: var(--red); }
